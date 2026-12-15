@@ -2,8 +2,8 @@ package net.caramel.sphinx.modules.sentinel;
 
 import com.mojang.brigadier.CommandDispatcher;
 import net.caramel.sphinx.core.Permissions;
-import com.mojang.brigadier.arguments.IntegerArgumentType;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.IntegerArgument;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.commands.CommandSourceStack;
@@ -23,11 +23,11 @@ final class SentinelCommands {
 
 	static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(literal("sban")
-				.requires(source -> SentinelModule.config().features.bans && Permissions.SENTINEL_BAN.check(source,
-						SentinelModule.config().permissions.sbanLevel))
+				.requires(Permissions.SENTINEL_BAN.require(() -> SentinelModule.config().features.bans,
+						() -> SentinelModule.config().permissions.sbanLevel))
 				.then(argument("player", GameProfileArgument.gameProfile())
-						.then(argument("days", IntegerArgumentType.integer(1))
-								.then(argument("reason", StringArgumentType.greedyString())
+						.then(argument("days", IntegerArgument.integer(1))
+								.then(argument("reason", StringArgument.greedyString())
 										.executes(SentinelCommands::sban)))));
 
 		dispatcher.register(literal("sentinel")
@@ -61,13 +61,13 @@ final class SentinelCommands {
 			return 0;
 		}
 		NameAndId target = targets.iterator().next();
-		int days = IntegerArgumentType.getInteger(ctx, "days");
+		int days = IntegerArgument.getInteger(ctx, "days");
 		int maxDays = SentinelModule.config().bans.maxDays;
 		if (days > maxDays) {
 			source.sendFailure(Component.literal("A ban can last at most " + maxDays + " days."));
 			return 0;
 		}
-		String reason = StringArgumentType.getString(ctx, "reason");
+		String reason = StringArgument.getString(ctx, "reason");
 
 		SentinelModule.bans().ban(source.getServer(), target, days, reason, source.getTextName(),
 				warning -> source.sendFailure(Component.literal(warning)));

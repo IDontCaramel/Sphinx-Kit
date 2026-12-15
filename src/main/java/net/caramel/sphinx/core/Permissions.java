@@ -1,10 +1,12 @@
 package net.caramel.sphinx.core;
 
 import net.fabricmc.fabric.api.permission.v1.PermissionContextOwner;
+import net.fabricmc.fabric.api.permission.v1.PermissionPredicates;
 import net.fabricmc.fabric.api.util.TriState;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.permissions.PermissionLevel;
 
+import java.util.function.BooleanSupplier;
 import java.util.function.IntSupplier;
 import java.util.function.Predicate;
 
@@ -57,11 +59,18 @@ public enum Permissions {
 		return owner.checkPermission(node, PermissionLevel.byId(level));
 	}
 
+	/** For {@code requires} on commands. Fabric only accepts predicates built by its permission API there. */
 	public <T extends PermissionContextOwner> Predicate<T> require() {
-		return this::check;
+		return PermissionPredicates.custom(this::check, false);
 	}
 
+	/** Like {@link #require()}, with a configured operator level and a switch that hides the command. */
+	public <T extends PermissionContextOwner> Predicate<T> require(BooleanSupplier available, IntSupplier level) {
+		return PermissionPredicates.custom(context -> available.getAsBoolean() && check(context, level.getAsInt()), false);
+	}
+
+	/** Like {@link #require()}, with a different legacy node and a configured operator level. */
 	public <T extends PermissionContextOwner> Predicate<T> require(Identifier legacyNode, IntSupplier level) {
-		return owner -> check(owner, legacyNode, level.getAsInt());
+		return PermissionPredicates.custom(context -> check(context, legacyNode, level.getAsInt()), false);
 	}
 }

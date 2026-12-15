@@ -1,8 +1,8 @@
 package net.caramel.sphinx.modules.locksmith;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.dataformat.toml.TomlMapper;
 import net.caramel.sphinx.core.SphinxModule;
+import net.caramel.sphinx.core.TomlFiles;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
@@ -22,7 +22,6 @@ public final class LocksmithModule implements SphinxModule {
 	public static final Logger LOGGER = LoggerFactory.getLogger("sphinx/locksmith");
 	/** Namespace of the world data and of the tag on prepared chests, kept from Locksmith. */
 	public static final String DATA_NAMESPACE = "locksmith";
-	private static final TomlMapper MAPPER = new TomlMapper();
 	private static final int DEFAULT_SPAWN_RADIUS = 100;
 
 	private static volatile boolean active;
@@ -96,7 +95,12 @@ public final class LocksmithModule implements SphinxModule {
 	}
 
 	static int readSettings(Path file) throws IOException {
-		JsonNode root = MAPPER.readTree(Files.readString(file));
+		JsonNode root;
+		try {
+			root = TomlFiles.parse(Files.readString(file));
+		} catch (IOException e) {
+			throw new IOException("locksmith.toml: " + e.getMessage(), e);
+		}
 		for (Iterator<String> names = root.fieldNames(); names.hasNext(); ) {
 			String name = names.next();
 			if (!name.equals("shops")) throw new IOException("locksmith.toml: unknown section [" + name + "]");

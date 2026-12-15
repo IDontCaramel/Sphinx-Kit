@@ -2,7 +2,7 @@ package net.caramel.sphinx.modules.density.config;
 
 import net.minecraft.resources.Identifier;
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.dataformat.toml.TomlMapper;
+import net.caramel.sphinx.core.TomlFiles;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -11,14 +11,13 @@ import java.util.*;
 public final class OreDensityConfigFile {
     public record ParseResult(OreDensityConfig config, List<ConfigIssue> issues) {}
     @FunctionalInterface interface Mover { void move(Path source, Path target) throws IOException; }
-    private static final TomlMapper MAPPER = new TomlMapper();
     private final Path path;
     private final Mover mover;
     public OreDensityConfigFile(Path path) { this(path, (a, b) -> Files.move(a, b, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)); }
     OreDensityConfigFile(Path path, Mover mover) { this.path = path; this.mover = mover; }
     public ParseResult load() throws IOException {
         if (!Files.exists(path)) return new ParseResult(OreDensityConfig.empty(), List.of());
-        JsonNode ores = MAPPER.readTree(Files.readString(path, StandardCharsets.UTF_8)).path("ores");
+        JsonNode ores = TomlFiles.parse(Files.readString(path, StandardCharsets.UTF_8)).path("ores");
         var values = new HashMap<Identifier, Double>(); var issues = new ArrayList<ConfigIssue>();
         if (!ores.isObject()) return new ParseResult(OreDensityConfig.empty(), List.of());
         for (var entry : (Iterable<Map.Entry<String, JsonNode>>) ores::fields) {

@@ -1,7 +1,6 @@
 package net.caramel.sphinx.core;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.dataformat.toml.TomlMapper;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -13,8 +12,6 @@ import java.util.Map;
 
 /** Reads {@code config/sphinx/sphinx.toml}: one switch per module. */
 public final class SphinxConfig {
-	private static final TomlMapper MAPPER = new TomlMapper();
-
 	private SphinxConfig() {
 	}
 
@@ -28,7 +25,7 @@ public final class SphinxConfig {
 	}
 
 	static Map<String, Boolean> parse(String text, List<String> moduleIds) throws IOException {
-		JsonNode root = MAPPER.readTree(text);
+		JsonNode root = TomlFiles.parse(text);
 		Map<String, Boolean> switches = new LinkedHashMap<>();
 		moduleIds.forEach(id -> switches.put(id, true));
 		for (Iterator<String> names = root.fieldNames(); names.hasNext(); ) {

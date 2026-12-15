@@ -5,6 +5,29 @@ out/
 *.iml
 .idea/
 .DS_Store
+logs/
+
+# Local AI instructions, prompts, and assistant settings.
+[Aa][Gg][Ee][Nn][Tt][Ss].md
+[Aa][Gg][Ee][Nn][Tt][Ss].local.md
+[Cc][Ll][Aa][Uu][Dd][Ee].md
+[Cc][Ll][Aa][Uu][Dd][Ee].local.md
+[Gg][Ee][Mm][Ii][Nn][Ii].md
+[Cc][Oo][Dd][Ee][Xx].md
+SKILL.md
+*.instructions.md
+copilot-instructions.md
+/docs/build-prompt.md
+.claude/
+.codex/
+.gemini/
+.cursor/
+.agents/
+.cursorrules
+.windsurfrules
+.windsurf/
+.aider*
+
 # Reference projects, kept out of this repository.
 /Sentinel/
 /SafeSale/

@@ -1,7 +1,7 @@
 package net.caramel.sphinx.modules.density.command;
 
 import com.mojang.brigadier.CommandDispatcher;
-import com.mojang.brigadier.arguments.StringArgumentType;
+import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
@@ -39,10 +39,10 @@ public final class AydCommands {
                 .requires(Permissions.DENSITY_EDIT.require())
                 .then(literal("set").then(argument("block", IdentifierArgument.id())
                         .suggests(AydCommands::suggestOreBlocks)
-                        .then(argument("multiplier", StringArgumentType.word()).executes(context -> set(
+                        .then(argument("multiplier", StringArgument.word()).executes(context -> set(
                                 context.getSource(),
                                 IdentifierArgument.getId(context, "block"),
-                                StringArgumentType.getString(context, "multiplier")
+                                StringArgument.getString(context, "multiplier")
                         )))))
                 .then(literal("reset")
                         .then(literal("all").executes(context -> resetAll(context.getSource())))
