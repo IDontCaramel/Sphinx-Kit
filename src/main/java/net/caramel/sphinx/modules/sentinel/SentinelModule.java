@@ -104,9 +104,8 @@ public final class SentinelModule implements SphinxModule {
 	@Override
 	public void enable(Path configDir) throws Exception {
 		configFile = configDir.resolve("sentinel.toml");
-		if (LegacyImport.copyIfAbsent(LEGACY_CONFIG_FILE, configFile, LOGGER)) {
-			Files.writeString(configFile, Files.readString(configFile).stripTrailing() + "\n\n" + SentinelConfig.FEATURES_SECTION);
-		}
+		LegacyImport.copyIfAbsent(LEGACY_CONFIG_FILE, configFile,
+				text -> text.stripTrailing() + "\n\n" + SentinelConfig.FEATURES_SECTION, LOGGER);
 		if (!loadConfig()) LOGGER.error("Discord features are off until {} is fixed and reloaded", configFile);
 		try {
 			data.open();

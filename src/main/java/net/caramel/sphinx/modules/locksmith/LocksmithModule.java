@@ -87,11 +87,12 @@ public final class LocksmithModule implements SphinxModule {
 	public List<String> status() {
 		MinecraftServer current = server;
 		if (current == null) return List.of("server not running");
-		RegionStorage regions = RegionStorage.get(current);
-		return List.of(
-				"shops: " + ShopStorage.get(current).size(),
-				"regions: " + regions.regions().size() + ", enforcement: " + regions.isEnforced()
-						+ ", spawn radius: " + regions.spawnRadius());
+		int shops = ShopStorage.find(current).map(ShopStorage::size).orElse(0);
+		String regions = RegionStorage.find(current)
+				.map(storage -> "regions: " + storage.regions().size() + ", enforcement: " + storage.isEnforced()
+						+ ", spawn radius: " + storage.spawnRadius())
+				.orElse("regions: 0, enforcement: true, spawn radius: " + defaultSpawnRadius);
+		return List.of("shops: " + shops, regions);
 	}
 
 	static int readSettings(Path file) throws IOException {
@@ -106,6 +107,7 @@ public final class LocksmithModule implements SphinxModule {
 			if (!name.equals("shops")) throw new IOException("locksmith.toml: unknown section [" + name + "]");
 		}
 		JsonNode shops = root.path("shops");
+		if (!shops.isMissingNode() && !shops.isObject()) throw new IOException("locksmith.toml: shops must be a table");
 		for (Iterator<String> names = shops.fieldNames(); names.hasNext(); ) {
 			String name = names.next();
 			if (!name.equals("default_spawn_radius")) throw new IOException("locksmith.toml: unknown setting shops." + name);

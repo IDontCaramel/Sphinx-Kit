@@ -19,7 +19,8 @@ public final class OreDensityConfigFile {
         if (!Files.exists(path)) return new ParseResult(OreDensityConfig.empty(), List.of());
         JsonNode ores = TomlFiles.parse(Files.readString(path, StandardCharsets.UTF_8)).path("ores");
         var values = new HashMap<Identifier, Double>(); var issues = new ArrayList<ConfigIssue>();
-        if (!ores.isObject()) return new ParseResult(OreDensityConfig.empty(), List.of());
+        if (ores.isMissingNode()) return new ParseResult(OreDensityConfig.empty(), List.of());
+        if (!ores.isObject()) throw new IOException("ores must be a table of block IDs and multipliers");
         for (var entry : (Iterable<Map.Entry<String, JsonNode>>) ores::fields) {
             String key = entry.getKey();
             JsonNode raw = entry.getValue();

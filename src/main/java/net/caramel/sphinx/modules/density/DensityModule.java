@@ -42,7 +42,7 @@ public final class DensityModule implements SphinxModule {
 	@Override
 	public void enable(Path configDir) throws IOException {
 		Path file = configDir.resolve("density.toml");
-		LegacyImport.copyIfAbsent(FabricLoader.getInstance().getConfigDir().resolve("are-you-dense.toml"), file, LOGGER);
+		LegacyImport.copyIfAbsent(FabricLoader.getInstance().getConfigDir().resolve("are-you-dense.toml"), file, text -> text, LOGGER);
 		configFile = new OreDensityConfigFile(file);
 		var result = configFile.load();
 		result.issues().forEach(issue -> LOGGER.warn("config issue for {}: {}", issue.key(), issue.message()));
@@ -57,12 +57,20 @@ public final class DensityModule implements SphinxModule {
 
 	@Override
 	public String reload() throws IOException {
-		var result = configFile.load();
-		if (!result.issues().isEmpty()) {
-			var issue = result.issues().getFirst();
-			throw new IOException("density.toml: " + issue.key() + ": " + issue.message());
+		// The same lock as /ayd edits, so an edit made during the reload is not replaced by older settings.
+		synchronized (configFile) {
+			OreDensityConfigFile.ParseResult result;
+			try {
+				result = configFile.load();
+			} catch (IOException e) {
+				throw new IOException("density.toml: " + e.getMessage(), e);
+			}
+			if (!result.issues().isEmpty()) {
+				var issue = result.issues().getFirst();
+				throw new IOException("density.toml: " + issue.key() + ": " + issue.message());
+			}
+			WorldgenState.publishSavedConfig(result.config());
 		}
-		WorldgenState.publishSavedConfig(result.config());
 		return pendingFamilies() == 0 ? "ok" : "ok, ore changes apply after a restart to newly generated chunks";
 	}
 

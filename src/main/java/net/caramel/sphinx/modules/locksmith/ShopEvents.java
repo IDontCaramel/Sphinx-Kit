@@ -19,6 +19,9 @@ import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
+import java.util.Optional;
+import java.util.UUID;
+
 public final class ShopEvents {
 	private ShopEvents() {
 	}
@@ -34,15 +37,17 @@ public final class ShopEvents {
 			if (!(world instanceof ServerLevel serverWorld) || !(player instanceof ServerPlayer serverPlayer)) {
 				return InteractionResult.PASS;
 			}
-			return ShopStorage.get(serverWorld).getShop(serverWorld.dimension(), hitResult.getBlockPos())
-					.map(record -> {
-						if (record.isOwner(serverPlayer.getUUID()) || Permissions.LOCKSMITH_ADMIN.check(serverPlayer)) {
-							return InteractionResult.PASS;
-						}
-						serverPlayer.sendSystemMessage(Component.literal("Shops are turned off on this server"));
-						return InteractionResult.FAIL;
-					})
-					.orElse(InteractionResult.PASS);
+			Optional<ShopStorage> storage = ShopStorage.find(serverWorld.getServer());
+			if (storage.isEmpty()) return InteractionResult.PASS;
+			BlockPos pos = hitResult.getBlockPos();
+			Optional<ShopRecord> shop = storage.get().getShop(serverWorld.dimension(), pos);
+			Optional<Optional<UUID>> unreadable = storage.get().unreadableShopOwner(serverWorld.dimension(), pos);
+			if (shop.isEmpty() && unreadable.isEmpty()) return InteractionResult.PASS;
+			boolean owner = shop.map(record -> record.isOwner(serverPlayer.getUUID()))
+					.orElseGet(() -> unreadable.get().filter(serverPlayer.getUUID()::equals).isPresent());
+			if (owner || Permissions.LOCKSMITH_ADMIN.check(serverPlayer)) return InteractionResult.PASS;
+			serverPlayer.sendSystemMessage(Component.literal("Shops are turned off on this server"));
+			return InteractionResult.FAIL;
 		});
 		PlayerBlockBreakEvents.AFTER.register(ShopEvents::afterBlockBreak);
 	}
@@ -100,7 +105,17 @@ public final class ShopEvents {
 	}
 
 	private static InteractionResult handleShopUse(ServerPlayer player, ServerLevel world, BlockPos pos) {
-		return ShopStorage.get(world).getShop(world.dimension(), pos)
+		Optional<ShopStorage> storage = ShopStorage.find(world.getServer());
+		if (storage.isEmpty()) return InteractionResult.PASS;
+		Optional<Optional<UUID>> unreadable = storage.get().unreadableShopOwner(world.dimension(), pos);
+		if (unreadable.isPresent()) {
+			if (unreadable.get().filter(player.getUUID()::equals).isPresent() || AdminShopAccess.isEnabled(player.getUUID())) {
+				return InteractionResult.PASS;
+			}
+			player.sendSystemMessage(Component.literal("This shop cannot be used right now"));
+			return InteractionResult.FAIL;
+		}
+		return storage.get().getShop(world.dimension(), pos)
 				.map(record -> {
 					if (hasOwnerAccess(record, player)) {
 						return InteractionResult.PASS;
@@ -108,7 +123,7 @@ public final class ShopEvents {
 
 					BlockEntity blockEntity = world.getBlockEntity(pos);
 					if (!(blockEntity instanceof ChestBlockEntity)) {
-						ShopStorage.get(world).removeShop(world.dimension(), pos);
+						storage.get().removeShop(world.dimension(), pos);
 						player.sendSystemMessage(Component.literal("This shop is no longer valid"));
 						return InteractionResult.FAIL;
 					}
@@ -125,7 +140,7 @@ public final class ShopEvents {
 
 	private static void afterBlockBreak(Level world, Player player, BlockPos pos, BlockState state, BlockEntity blockEntity) {
 		if (world instanceof ServerLevel serverWorld) {
-			ShopStorage.get(serverWorld).removeShop(serverWorld.dimension(), pos);
+			ShopStorage.find(serverWorld.getServer()).ifPresent(storage -> storage.removeShop(serverWorld.dimension(), pos));
 		}
 	}
 }

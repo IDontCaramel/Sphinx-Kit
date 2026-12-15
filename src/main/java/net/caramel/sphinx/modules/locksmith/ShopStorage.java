@@ -1,5 +1,6 @@
 package net.caramel.sphinx.modules.locksmith;
 
+import com.mojang.serialization.DataResult;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -24,7 +25,7 @@ public final class ShopStorage extends SavedData {
 	static final SavedDataType<ShopStorage> TYPE = new SavedDataType<>(
 			LocksmithModule.dataId("shops"),
 			ShopStorage::new,
-			CompoundTag.CODEC.xmap(ShopStorage::fromNbt, ShopStorage::writeNbt),
+			CompoundTag.CODEC.comapFlatMap(ShopStorage::fromNbt, ShopStorage::writeNbt),
 			null
 	);
 	private static final String SHOPS = "Shops";
@@ -35,8 +36,12 @@ public final class ShopStorage extends SavedData {
 	private static final String PRICE_AMOUNT = "PriceAmount";
 
 	private final Map<Key, ShopRecord> shops = new HashMap<>();
-	/** Records that could not be read, written back as they were. */
-	private final List<CompoundTag> unreadable = new ArrayList<>();
+	/**
+	 * Records that could not be read, for example ones naming an item from a removed mod, written back as
+	 * they were. Those with a readable position keep their chest protected.
+	 */
+	private final Map<Key, CompoundTag> unreadableAt = new HashMap<>();
+	private final List<CompoundTag> unreadableElsewhere = new ArrayList<>();
 
 	public static ShopStorage get(ServerLevel world) {
 		return get(world.getServer());
@@ -46,15 +51,37 @@ public final class ShopStorage extends SavedData {
 		return server.getDataStorage().computeIfAbsent(TYPE);
 	}
 
-	private static ShopStorage fromNbt(CompoundTag nbt) {
-		ShopStorage storage = new ShopStorage();
-		nbt.getListOrEmpty(SHOPS).compoundStream()
-				.forEach(tag -> readRecord(tag).ifPresentOrElse(record -> storage.shops.put(Key.of(record.worldKey(), record.pos()), record), () -> {
-					// Keep records this version cannot read, for example ones naming an item from a removed mod.
+	/** The saved shops, without creating an empty file when the world has none. */
+	static Optional<ShopStorage> find(MinecraftServer server) {
+		return Optional.ofNullable(server.getDataStorage().get(TYPE));
+	}
+
+	private static DataResult<ShopStorage> fromNbt(CompoundTag nbt) {
+		return SavedRecords.list(nbt, SHOPS).map(records -> {
+			ShopStorage storage = new ShopStorage();
+			for (CompoundTag tag : records) {
+				readRecord(tag).ifPresentOrElse(record -> storage.shops.put(Key.of(record.worldKey(), record.pos()), record), () -> {
 					LocksmithModule.LOGGER.warn("Keeping an unreadable shop record unchanged: {}", tag);
-					storage.unreadable.add(tag.copy());
-				}));
-		return storage;
+					Optional<ResourceKey<Level>> world = tag.read(WORLD, Level.RESOURCE_KEY_CODEC);
+					Optional<Long> pos = tag.getLong(POS);
+					if (world.isPresent() && pos.isPresent()) {
+						storage.unreadableAt.put(Key.of(world.get(), BlockPos.of(pos.get())), tag.copy());
+					} else {
+						storage.unreadableElsewhere.add(tag.copy());
+					}
+				});
+			}
+			return storage;
+		});
+	}
+
+	/**
+	 * Whether a chest belongs to a shop this version cannot read. Only its owner may open it, so its
+	 * stock stays safe until the shop can be read again.
+	 */
+	public Optional<Optional<UUID>> unreadableShopOwner(ResourceKey<Level> worldKey, BlockPos pos) {
+		CompoundTag tag = unreadableAt.get(Key.of(worldKey, pos));
+		return tag == null ? Optional.empty() : Optional.of(tag.read(OWNER, UUIDUtil.CODEC));
 	}
 
 	public Optional<ShopRecord> getShop(ResourceKey<Level> worldKey, BlockPos pos) {
@@ -66,14 +93,19 @@ public final class ShopStorage extends SavedData {
 	}
 
 	public void putShop(ShopRecord record) {
-		shops.put(Key.of(record.worldKey(), record.pos()), record);
+		Key key = Key.of(record.worldKey(), record.pos());
+		if (unreadableAt.remove(key) != null) {
+			LocksmithModule.LOGGER.warn("A new shop at {} replaces an unreadable shop record", record.pos());
+		}
+		shops.put(key, record);
 		setDirty();
 	}
 
 	public void removeShop(ResourceKey<Level> worldKey, BlockPos pos) {
-		if (shops.remove(Key.of(worldKey, pos)) != null) {
-			setDirty();
-		}
+		Key key = Key.of(worldKey, pos);
+		boolean removed = shops.remove(key) != null;
+		if (unreadableAt.remove(key) != null) removed = true;
+		if (removed) setDirty();
 	}
 
 	private CompoundTag writeNbt() {
@@ -82,7 +114,8 @@ public final class ShopStorage extends SavedData {
 			list.add(writeRecord(record));
 		}
 		CompoundTag nbt = new CompoundTag();
-		unreadable.forEach(tag -> list.add(tag.copy()));
+		unreadableAt.values().forEach(tag -> list.add(tag.copy()));
+		unreadableElsewhere.forEach(tag -> list.add(tag.copy()));
 		nbt.put(SHOPS, list);
 		return nbt;
 	}

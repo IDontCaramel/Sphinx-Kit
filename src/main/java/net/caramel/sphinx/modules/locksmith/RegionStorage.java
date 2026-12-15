@@ -1,5 +1,6 @@
 package net.caramel.sphinx.modules.locksmith;
 
+import com.mojang.serialization.DataResult;
 import net.minecraft.core.BlockPos;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.ListTag;
@@ -21,7 +22,7 @@ public final class RegionStorage extends SavedData {
 	static final SavedDataType<RegionStorage> TYPE = new SavedDataType<>(
 			LocksmithModule.dataId("regions"),
 			RegionStorage::new,
-			CompoundTag.CODEC.xmap(RegionStorage::fromNbt, RegionStorage::writeNbt),
+			CompoundTag.CODEC.comapFlatMap(RegionStorage::fromNbt, RegionStorage::writeNbt),
 			null
 	);
 	private static final String ENFORCED = "Enforced";
@@ -46,17 +47,26 @@ public final class RegionStorage extends SavedData {
 		return server.getDataStorage().computeIfAbsent(TYPE);
 	}
 
-	private static RegionStorage fromNbt(CompoundTag nbt) {
-		RegionStorage storage = new RegionStorage();
-		nbt.getBoolean(ENFORCED).ifPresent(value -> storage.enforced = value);
-		nbt.getInt(SPAWN_RADIUS).ifPresent(radius -> storage.spawnRadius = Math.max(0, radius));
-		nbt.getListOrEmpty(REGIONS).compoundStream()
-				.forEach(tag -> readRecord(tag).ifPresentOrElse(record -> storage.regions.put(record.name(), record), () -> {
-					// Keep records this version cannot read, for example ones naming an item from a removed mod.
+	/** The saved regions, without creating an empty file when the world has none. */
+	static Optional<RegionStorage> find(MinecraftServer server) {
+		return Optional.ofNullable(server.getDataStorage().get(TYPE));
+	}
+
+	private static DataResult<RegionStorage> fromNbt(CompoundTag nbt) {
+		if (nbt.contains(ENFORCED) && nbt.getBoolean(ENFORCED).isEmpty()) return DataResult.error(() -> ENFORCED + " is not a flag");
+		if (nbt.contains(SPAWN_RADIUS) && nbt.getInt(SPAWN_RADIUS).isEmpty()) return DataResult.error(() -> SPAWN_RADIUS + " is not a number");
+		return SavedRecords.list(nbt, REGIONS).map(records -> {
+			RegionStorage storage = new RegionStorage();
+			nbt.getBoolean(ENFORCED).ifPresent(value -> storage.enforced = value);
+			nbt.getInt(SPAWN_RADIUS).ifPresent(radius -> storage.spawnRadius = Math.max(0, radius));
+			for (CompoundTag tag : records) {
+				readRecord(tag).ifPresentOrElse(record -> storage.regions.put(record.name(), record), () -> {
 					LocksmithModule.LOGGER.warn("Keeping an unreadable region record unchanged: {}", tag);
 					storage.unreadable.add(tag.copy());
-				}));
-		return storage;
+				});
+			}
+			return storage;
+		});
 	}
 
 	public boolean putRegion(RegionRecord record) {

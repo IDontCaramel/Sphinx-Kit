@@ -92,9 +92,31 @@ public final class SphinxTestKit implements ModInitializer {
 			case "purchase" -> purchase(level, owner, buyer, commandShop, checks);
 			case "persisted" -> persisted(level, owner, buyer, commandShop, checks);
 			case "disabled" -> disabled(level, owner, buyer, commandShop, checks);
+			case "protected" -> protectedShop(level, owner, buyer, commandShop, checks);
 			case "regions" -> regions(server, level, owner, spawn, checks);
 			case "remove" -> remove(level, owner, commandShop, anvilShop, checks);
 			case "ores" -> countOres(level, checks);
+			case "touch" -> {
+				// Ordinary chest use and breaking, to show a switched-off Locksmith writes no world data for it.
+				BlockPos pos = spawn.offset(-4, 0, 4).atY(SHOP_Y);
+				level.setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
+				owner.use(level, pos);
+				owner.closeContainer();
+				owner.gameMode.destroyBlock(pos);
+				checks.check("plain chest used and broken", level.getBlockState(pos).isAir(), "state " + level.getBlockState(pos));
+			}
+			case "unreadable" -> {
+				// The upgrade fixture's record that names removedmod:coin, at 12 70 10 in the overworld.
+				BlockPos pos = new BlockPos(12, 70, 10);
+				level.setBlockAndUpdate(pos, Blocks.CHEST.defaultBlockState());
+				AbstractContainerMenu menu = buyer.use(level, pos);
+				checks.check("unreadable shop stays closed to others", menu == null && buyer.lastResult == InteractionResult.FAIL,
+						"buyer got " + menu + " / " + buyer.lastResult);
+				AbstractContainerMenu ownerMenu = owner.use(level, pos);
+				checks.check("owner opens unreadable shop", ownerMenu instanceof ChestMenu && !(ownerMenu instanceof BuyScreenHandler),
+						"owner got " + ownerMenu);
+				owner.closeContainer();
+			}
 			case "perms" -> {
 				// A fake player never logs in, so permission mods have nothing attached to it. The offline-player
 				// context is how Fabric asks them about a player who is not online.
@@ -222,6 +244,16 @@ public final class SphinxTestKit implements ModInitializer {
 	}
 
 	private static void disabled(ServerLevel level, TestPlayer owner, TestPlayer buyer, BlockPos shop, Checks checks) {
+		protectedShop(level, owner, buyer, shop, checks);
+		ItemStack renamed = new ItemStack(Items.CHEST);
+		renamed.set(DataComponents.CUSTOM_NAME, Component.literal("3 diamond"));
+		BlockPos newShop = shop.offset(0, 0, 6);
+		place(level, owner, renamed, newShop);
+		checks.check("no new shops while disabled", level.getBlockState(newShop).is(Blocks.CHEST) && !hasShop(level, newShop),
+				"state " + level.getBlockState(newShop) + ", shop " + hasShop(level, newShop));
+	}
+
+	private static void protectedShop(ServerLevel level, TestPlayer owner, TestPlayer buyer, BlockPos shop, Checks checks) {
 		checks.check("shop record kept while disabled", ownerOf(level, shop, owner), "no shop at " + shop);
 		AbstractContainerMenu menu = buyer.use(level, shop);
 		checks.check("buyer blocked while disabled", menu == null && buyer.lastResult == InteractionResult.FAIL,
@@ -230,13 +262,6 @@ public final class SphinxTestKit implements ModInitializer {
 		checks.check("owner opens chest while disabled", ownerMenu instanceof ChestMenu && !(ownerMenu instanceof BuyScreenHandler),
 				"owner got " + ownerMenu);
 		owner.closeContainer();
-
-		ItemStack renamed = new ItemStack(Items.CHEST);
-		renamed.set(DataComponents.CUSTOM_NAME, Component.literal("3 diamond"));
-		BlockPos newShop = shop.offset(0, 0, 6);
-		place(level, owner, renamed, newShop);
-		checks.check("no new shops while disabled", level.getBlockState(newShop).is(Blocks.CHEST) && !hasShop(level, newShop),
-				"state " + level.getBlockState(newShop) + ", shop " + hasShop(level, newShop));
 	}
 
 	private static void regions(MinecraftServer server, ServerLevel level, TestPlayer owner, BlockPos spawn, Checks checks) {

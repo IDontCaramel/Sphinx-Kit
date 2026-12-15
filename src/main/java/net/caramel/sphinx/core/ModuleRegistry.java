@@ -50,7 +50,9 @@ public final class ModuleRegistry {
 				started.add(new Entry(module, State.ENABLED, null));
 				LOGGER.info("Module {} is enabled", module.id());
 			} catch (Exception e) {
-				LOGGER.error("Module {} failed to start", module.id(), e);
+				LOGGER.error("Module {} failed to start and runs as if switched off", module.id(), e);
+				// Off is the safe state: Locksmith, for one, still protects existing shop chests.
+				module.disabled(configDir);
 				started.add(new Entry(module, State.FAILED, String.valueOf(e.getMessage())));
 			}
 		}

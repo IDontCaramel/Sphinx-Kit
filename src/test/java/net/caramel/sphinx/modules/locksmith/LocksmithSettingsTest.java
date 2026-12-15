@@ -28,7 +28,7 @@ class LocksmithSettingsTest {
 	void rejectsInvalidSettings() throws IOException {
 		Path file = dir.resolve("locksmith.toml");
 		for (String text : List.of("[shops]\ndefault_spawn_radius = -1\n", "[shops]\ndefault_spawn_radius = 1.5\n",
-				"[shops]\nradius = 1\n", "[shop]\n", "[shops]\ndefault_spawn_radius = \"10\"\n")) {
+				"[shops]\nradius = 1\n", "[shop]\n", "[shops]\ndefault_spawn_radius = \"10\"\n", "shops = false\n")) {
 			Files.writeString(file, text);
 			assertThrows(IOException.class, () -> LocksmithModule.readSettings(file), text);
 		}

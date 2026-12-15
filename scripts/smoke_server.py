@@ -49,6 +49,8 @@ LUCKPERMS_URL = "https://cdn.modrinth.com/data/Vebnzrzj/versions/PAvmRw2e/LuckPe
 OFFLINE_NETWORK = ["-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=9", "-Dhttps.proxyHost=127.0.0.1",
                    "-Dhttps.proxyPort=9", "-Dhttp.nonProxyHosts=", "-DsocksProxyHost=127.0.0.1", "-DsocksProxyPort=9"]
 SEED = 123
+# Test servers never see real credentials: Sentinel reads its bot token from SENTINEL_TOKEN.
+TEST_ENV = {k: v for k, v in os.environ.items() if not k.startswith("SENTINEL_")}
 RESULTS = []
 
 
@@ -140,7 +142,7 @@ class Server:
         self.events = queue.Queue()
         self.process = subprocess.Popen(
             [JAVA, "-Xmx2G", *OFFLINE_NETWORK, *jvm, "-jar", str(CACHE / "fabric-server-launch.jar"), "nogui"],
-            cwd=self.dir, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            cwd=self.dir, env=TEST_ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
         def collect():
             for line in self.process.stdout:
@@ -588,7 +590,9 @@ def phase_core():
     server.cmd("sphinx status", r"sphinx.toml: line 2, column \d+: .*\(using the last valid settings\)")
     server.cmd("sphinx modules", r"locksmith: disabled \(enabled after restart\)")
     record(phase, "invalid sphinx.toml on reload keeps the last valid settings", True)
+    server.testkit(phase, "touch")
     server.clean_shutdown(phase, "all modules off")
+    expect(phase, "switched-off Locksmith writes no world data", not server.path("world/data/locksmith").exists())
 
     bad = Server("core-invalid", modules=None)
     bad.path("config/sphinx/sphinx.toml").write_text("[modules]\nshops = true\n")
@@ -701,6 +705,15 @@ def phase_locksmith():
     server.testkit(phase, "disabled")
     server.clean_shutdown(phase, "locksmith disabled")
 
+    # A Locksmith that fails to start must still keep shop chests closed.
+    server.modules(locksmith=True, sentinel=False, density=False)
+    server.path("config/sphinx/locksmith.toml").write_text("[shops]\ndefault_spawn_radius = -1\n")
+    server.start()
+    server.cmd("sphinx modules", r"locksmith: failed")
+    server.testkit(phase, "protected")
+    server.path("config/sphinx/locksmith.toml").write_text("[shops]\ndefault_spawn_radius = 100\n")
+    server.clean_shutdown(phase, "locksmith failed to start")
+
     server.modules(locksmith=True, sentinel=False, density=False)
     server.start()
     server.cmd("ls region list", r"Region enforcement: false")
@@ -787,8 +800,10 @@ def phase_upgrade():
     server.cmd("ls region list", r"market minecraft:overworld -50 -64 -50 to 50 320 50")
     server.cmd("sphinx status", r"shops: 2")
     expect(phase, "unreadable legacy shop record reported, not dropped", "Keeping an unreadable shop record unchanged" in server.log)
+    expect(phase, "expired legacy ban lifted at startup",
+           "Ban of Old expired" in server.log or server.wait_for(r"Ban of Old expired", 30) is not None)
     server.testkit(phase, "legacyitem")
-    server.wait_for(r"Ban of Old expired", 30)
+    server.testkit(phase, "unreadable")
     server.clean_shutdown(phase, "first start after upgrade")
 
     shops = read_nbt(world / "data/locksmith/shops.dat")["data"]["Shops"]
@@ -820,6 +835,20 @@ def phase_upgrade():
     code = server.wait_exit()
     expect(phase, "unreadable shop file stops the server", re.search(r"Could not read .*shops\.dat", server.log) is not None, f"exit {code}")
     expect(phase, "unreadable shop file left untouched", sha(shops_file) == before)
+
+    # Readable NBT in the wrong layout must stop the server too, not load as an empty shop list.
+    for name, data in (("shops", {"data": {"Shops": 5}}), ("shops", {"data": {}}), ("regions", {"data": {"Regions": "x"}})):
+        server.path(f"world/data/locksmith/{name}.dat").unlink(missing_ok=True)
+        write_legacy_locksmith(world)
+        target = world / f"data/locksmith/{name}.dat"
+        write_nbt(target, {**data, "DataVersion": legacy_data_version()})
+        before = sha(target)
+        server.start(expect_boot=False)
+        code = server.wait_exit()
+        label = f"{name}.dat with {data['data']}"
+        expect(phase, f"{label} stops the server", re.search(rf"Could not read .*{name}\.dat", server.log) is not None, f"exit {code}")
+        expect(phase, f"{label} left untouched", sha(target) == before)
+    write_legacy_locksmith(world)
 
 
 def luckperms_libraries(server):

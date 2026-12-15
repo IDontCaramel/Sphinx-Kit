@@ -38,7 +38,7 @@ public final class SentinelData implements AutoCloseable {
 	private static final int SCHEMA_VERSION = 2;
 
 	private final Path file;
-	private Connection connection;
+	private volatile Connection connection;
 
 	public SentinelData(Path file) {
 		this.file = file;
@@ -85,7 +85,8 @@ public final class SentinelData implements AutoCloseable {
 		}
 	}
 
-	public synchronized boolean isOpen() {
+	/** Not synchronized, so a status check never waits behind a slow database write. */
+	public boolean isOpen() {
 		return connection != null;
 	}
 

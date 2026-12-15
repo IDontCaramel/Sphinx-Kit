@@ -60,7 +60,9 @@ Use `sphinx.admin`, `sphinx.locksmith.admin`, `sphinx.locksmith.sell`, `sphinx.s
 
 Import legacy settings only when the destination is absent. Leave the originals intact. Repeated starts must preserve subsequent edits. Avoid loading the standalone mods alongside Sphinx Kit.
 
-- When Locksmith is disabled, stop new shops and purchases. Keep existing shop inventories protected from non-owners. Never treat unreadable shop data as an empty shop list. If a shop or region file cannot be read, stop the server before it saves, and keep records that a version cannot read unchanged on disk.
+A module that fails to start runs as if it were switched off, so a broken settings file never removes protection that the switched-off module keeps.
+
+- When Locksmith is disabled, stop new shops and purchases. Keep existing shop inventories protected from non-owners. Never treat unreadable shop data as an empty shop list. If a shop or region file cannot be read or has a layout Locksmith never writes, stop the server before it saves, and keep records that a version cannot read unchanged on disk, with their chests still closed to non-owners.
 - Keep Discord and database work off the server thread. Apply Minecraft state changes on the server thread. A Discord outage must leave local bans and other modules working.
 - When Density is disabled, leave vanilla world generation untouched. Never regenerate existing chunks to apply a multiplier.
 - [Item Manager](docs/item-manager-plan.md) scales new loot once. Check limits before players acquire items. Leave excess pickups at the source. Drop excess output from completed crafts, trades, and Locksmith purchases at the player's feet. Locksmith owns payment and stock changes.

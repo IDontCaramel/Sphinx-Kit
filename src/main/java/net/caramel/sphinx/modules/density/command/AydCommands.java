@@ -1,5 +1,6 @@
 package net.caramel.sphinx.modules.density.command;
 
+import java.util.function.UnaryOperator;
 import com.mojang.brigadier.CommandDispatcher;
 import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
@@ -81,8 +82,7 @@ public final class AydCommands {
             return 0;
         }
 
-        OreDensityConfig replacement = WorldgenState.savedConfig().withFamily(family.blockIds(), multiplier);
-        if (!save(source, replacement)) return 0;
+        if (!save(source, saved -> saved.withFamily(family.blockIds(), multiplier))) return 0;
         source.sendSuccess(() -> Component.literal("saved " + family.blockIds() + "\nConfiguration saved. Restart the server to apply world-generation changes."), false);
         return 1;
     }
@@ -90,14 +90,13 @@ public final class AydCommands {
     private static int reset(CommandSourceStack source, Identifier blockId) {
         OreFamily family = familyFor(source, blockId);
         if (family == null) return 0;
-        OreDensityConfig replacement = WorldgenState.savedConfig().withoutFamily(family.blockIds());
-        if (!save(source, replacement)) return 0;
+        if (!save(source, saved -> saved.withoutFamily(family.blockIds()))) return 0;
         source.sendSuccess(() -> Component.literal("reset " + family.blockIds() + "\nConfiguration saved. Restart the server to apply world-generation changes."), false);
         return 1;
     }
 
     private static int resetAll(CommandSourceStack source) {
-        if (!save(source, OreDensityConfig.empty())) return 0;
+        if (!save(source, saved -> OreDensityConfig.empty())) return 0;
         source.sendSuccess(() -> Component.literal("reset all ore overrides\nConfiguration saved. Restart the server to apply world-generation changes."), false);
         return 1;
     }
@@ -135,14 +134,18 @@ public final class AydCommands {
         return family.orElse(null);
     }
 
-    private static boolean save(CommandSourceStack source, OreDensityConfig replacement) {
+    /** Holds the file's lock from reading the saved settings to publishing the change, so a reload cannot interleave. */
+    private static boolean save(CommandSourceStack source, UnaryOperator<OreDensityConfig> change) {
         if (configFile == null) {
             source.sendFailure(Component.literal("ore density config is not available"));
             return false;
         }
         try {
-            configFile.save(replacement);
-            WorldgenState.publishSavedConfig(replacement);
+            synchronized (configFile) {
+                OreDensityConfig replacement = change.apply(WorldgenState.savedConfig());
+                configFile.save(replacement);
+                WorldgenState.publishSavedConfig(replacement);
+            }
             return true;
         } catch (IOException exception) {
             source.sendFailure(Component.literal("could not save ore density config: " + exception.getMessage()));

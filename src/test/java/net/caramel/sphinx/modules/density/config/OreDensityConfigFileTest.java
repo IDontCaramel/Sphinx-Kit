@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OreDensityConfigFileTest {
@@ -26,6 +27,15 @@ class OreDensityConfigFileTest {
 		var result = new OreDensityConfigFile(file).load();
 		assertEquals(List.of(), result.issues());
 		assertEquals(Map.of(DIAMOND, 0.5, DEEPSLATE, 0.0), result.config().overrides());
+	}
+
+	@Test
+	void oresThatAreNotATableAreAnError() throws Exception {
+		Path file = dir.resolve("density.toml");
+		Files.writeString(file, "ores = false\n");
+		assertThrows(java.io.IOException.class, () -> new OreDensityConfigFile(file).load());
+		Files.writeString(file, "# nothing yet\n");
+		assertEquals(Map.of(), new OreDensityConfigFile(file).load().config().overrides());
 	}
 
 	@Test

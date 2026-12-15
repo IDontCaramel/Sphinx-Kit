@@ -25,15 +25,15 @@ Players join with an unmodified client. Each module can be switched off.
 1. Back up the server (see [Backups](#backups)).
 2. Remove `locksmith`, `sentinel` and `are-you-dense` jars from `mods/`. Sphinx Kit refuses to start next to them.
 3. Put `sphinx-kit-1.0.0.jar` and Fabric API in `mods/`.
-4. Start the server. It writes `config/sphinx/sphinx.toml` and the settings of each enabled module.
+4. Start the server. It writes `config/sphinx/sphinx.toml`, `locksmith.toml` and `sentinel.toml` for enabled modules. `density.toml` appears with the first `/ayd` edit or an import from Are You Dense.
 
-The jar bundles JDA, Jackson TOML and the SQLite driver, relocated under `net.caramel.sphinx.shadow`. Use `sphinx-kit-<version>.jar`. The `-slim` jar lacks these libraries and cannot run alone.
+The jar bundles JDA and Jackson TOML, relocated under `net.caramel.sphinx.shadow`, and the SQLite driver under its own `org.sqlite` package, which it needs to find its native library. Use `sphinx-kit-<version>.jar`. The `-slim` jar lacks these libraries and cannot run alone.
 
 ## Configure
 
 All settings live in `config/sphinx/`.
 
-`sphinx.toml` switches modules. Changes apply at the next restart.
+`sphinx.toml` switches modules. Changes apply at the next restart. A module that cannot start, for example because its settings file is invalid, is reported as failed in `/sphinx modules` and the log, and runs as if switched off. A switched-off Locksmith still keeps shop chests closed to other players.
 
 ```toml
 [modules]
@@ -118,7 +118,7 @@ The import only runs when the destination file is missing, so later edits surviv
 4. Start the server. Check `/sphinx status` and the log for import messages.
 5. Review `config/sphinx/` and remove the old config files once you are satisfied.
 
-If Sphinx Kit cannot read `locksmith/shops.dat` or `locksmith/regions.dat`, it stops the server before anything is saved, so shop protection is never lost to an empty file. Restore the file from a backup, or move it away to start without it. Single shop records that cannot be read, for example one priced in an item from a removed mod, are kept on disk unchanged and logged.
+If Sphinx Kit cannot read `locksmith/shops.dat` or `locksmith/regions.dat`, or finds them in a layout Locksmith never writes, it shuts the server down as soon as it has started. The unreadable file is left as it was, so shop protection is never lost to an empty copy. Restore the file from a backup, or move it away to start without it. Single shop records that cannot be read, for example one priced in an item from a removed mod, are kept on disk unchanged and logged. Their chests stay closed to everyone but the owner and shop admins until the record can be read again.
 
 ## Backups
 
@@ -155,7 +155,19 @@ The installable jar is `build/libs/sphinx-kit-<version>.jar`.
 JAVA_HOME=/path/to/jdk-25 python3 scripts/smoke_server.py --accept-eula
 ```
 
-`./gradlew test` runs the unit tests. `scripts/smoke_server.py` builds the release jar and a test-only mod (`sphinx-testkit`, never shipped), then starts disposable dedicated servers in `build/smoke/`. Each server runs offline on 127.0.0.1 with a fixed seed, generated fixtures and fake Discord credentials. The JVM's HTTP traffic is sent to a closed local port, so no Discord guild or Mojang service is contacted. The test servers need Minecraft's EULA, so the script refuses to run until you pass `--accept-eula`. Run single phases by name: `core`, `density`, `locksmith`, `sentinel`, `upgrade`, `luckperms`, `release`. Logs go to `build/smoke/logs/` and results to `build/smoke/results.json`.
+`./gradlew test` runs the unit tests. `scripts/smoke_server.py` builds the release jar and a test-only mod (`sphinx-testkit`, never shipped), then starts disposable dedicated servers in `build/smoke/`. Each server runs offline on 127.0.0.1 with a fixed seed, generated fixtures and fake Discord credentials. The servers' network traffic is sent to a closed local port, so no Discord guild or Mojang service is contacted, and `SENTINEL_*` variables are removed from their environment so a real bot token is never used. The script itself downloads Fabric API, the Fabric server launcher and LuckPerms-Fabric into `build/smoke/cache/`. The LuckPerms servers may also reach `libraries.luckperms.net` and `repo1.maven.org`, where LuckPerms fetches its own libraries on first start. The test servers need Minecraft's EULA, so the script refuses to run until you pass `--accept-eula`. Run single phases by name: `core`, `density`, `locksmith`, `sentinel`, `upgrade`, `luckperms`, `release`. Logs go to `build/smoke/logs/` and results to `build/smoke/results.json`.
+
+## Verification
+
+Results for 1.0.0, from `./gradlew clean build` and a full `scripts/smoke_server.py` run on macOS with Java 25.
+
+- 39 unit tests pass.
+- 164 smoke checks pass across seven phases: core 13, density 24, locksmith 47, sentinel 18, upgrade 26, luckperms 8, release 28.
+- Diamond ore in the same 64 fresh chunks: vanilla 1652, Density on with defaults 1652, multiplier 0 gives 0, 0.5 gives 765, 2.5 gives 4075, and 1652 again after Density is switched off.
+- A vanilla 26.4 protocol client joins with every module on, with every module off, and with LuckPerms installed.
+- Each standalone mod, and the real Sentinel 1.0 jar, stops startup with Fabric's incompatibility message when installed next to Sphinx Kit.
+
+Not verified: a live Discord guild (slash commands, role updates and whitelisting through Discord ran only against unit-tested code paths and a simulated outage), LuckPerms checks for players who are online (the test players are fake, so LuckPerms was asked through Fabric's offline-player permission context), upgrade fixtures produced by the original mods themselves (they were written by hand in the originals' format), and a rollback to the standalone mods.
 
 ## License
 
