@@ -102,6 +102,10 @@ shadowJar {
 	from('licenses') {
 		into 'META-INF/licenses'
 	}
+	from('LICENSE') {
+		into 'META-INF/licenses'
+		rename { 'LICENSE-sphinx-kit' }
+	}
 }
 
 jar {

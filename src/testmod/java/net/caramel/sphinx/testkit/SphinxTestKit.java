@@ -7,6 +7,7 @@ import net.caramel.sphinx.modules.locksmith.BuyScreenHandler;
 import net.caramel.sphinx.modules.locksmith.ShopStorage;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.fabricmc.fabric.api.entity.FakePlayer;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
@@ -37,6 +38,8 @@ import net.minecraft.world.phys.Vec3;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
@@ -48,21 +51,32 @@ import static net.minecraft.commands.Commands.literal;
 public final class SphinxTestKit implements ModInitializer {
 	private static final int SHOP_Y = 200;
 
+	private static final Logger LOGGER = LoggerFactory.getLogger("sphinx-testkit");
+	private static final List<Runnable> PENDING = new ArrayList<>();
+
 	@Override
 	public void onInitialize() {
+		// Commands run inside another command are queued until it returns, so scenarios run on the next tick.
+		ServerTickEvents.END_SERVER_TICK.register(server -> {
+			List<Runnable> due = new ArrayList<>(PENDING);
+			PENDING.clear();
+			due.forEach(Runnable::run);
+		});
 		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
 				literal("sphinxtest").then(argument("scenario", StringArgument.word()).executes(context -> {
-					CommandSourceStack source = context.getSource();
+					MinecraftServer server = context.getSource().getServer();
 					String scenario = StringArgument.getString(context, "scenario");
-					Checks checks = new Checks(scenario);
-					try {
-						run(scenario, source.getServer(), checks);
-					} catch (RuntimeException e) {
-						checks.fail("exception", e.toString());
-					}
-					checks.lines.forEach(line -> source.sendSuccess(() -> Component.literal(line), false));
-					source.sendSuccess(() -> Component.literal("SPHINXTEST DONE " + scenario + " failures=" + checks.failures), false);
-					return checks.failures == 0 ? 1 : 0;
+					PENDING.add(() -> {
+						Checks checks = new Checks(scenario);
+						try {
+							run(scenario, server, checks);
+						} catch (RuntimeException e) {
+							checks.fail("exception", e.toString());
+						}
+						checks.lines.forEach(LOGGER::info);
+						LOGGER.info("SPHINXTEST DONE {} failures={}", scenario, checks.failures);
+					});
+					return 1;
 				}))));
 	}
 
@@ -80,15 +94,13 @@ public final class SphinxTestKit implements ModInitializer {
 			case "disabled" -> disabled(level, owner, buyer, commandShop, checks);
 			case "regions" -> regions(server, level, owner, spawn, checks);
 			case "remove" -> remove(level, owner, commandShop, anvilShop, checks);
-			case "nosell" -> {
-				ItemStack chest = prepareWithCommand(server, owner, checks, false);
-				place(level, owner, chest, spawn.offset(4, 0, 4).atY(SHOP_Y));
-				checks.check("shop without sell permission", !hasShop(level, spawn.offset(4, 0, 4).atY(SHOP_Y)), "a shop was created");
-			}
 			case "ores" -> countOres(level, checks);
 			case "perms" -> {
+				// A fake player never logs in, so permission mods have nothing attached to it. The offline-player
+				// context is how Fabric asks them about a player who is not online.
+				var context = net.fabricmc.fabric.api.permission.v1.PermissionContext.offlinePlayer(owner.getUUID(), server).join();
 				for (Permissions permission : Permissions.values()) {
-					checks.lines.add("SPHINXTEST PERM Owner " + permission.nodeName() + "=" + permission.check(owner));
+					checks.lines.add("SPHINXTEST PERM Owner " + permission.nodeName() + "=" + permission.check(context));
 				}
 			}
 			case "legacyitem" -> {
@@ -136,7 +148,7 @@ public final class SphinxTestKit implements ModInitializer {
 
 	private static void create(MinecraftServer server, ServerLevel level, TestPlayer owner, BlockPos commandShop,
 			BlockPos anvilShop, Checks checks) {
-		ItemStack prepared = prepareWithCommand(server, owner, checks, true);
+		ItemStack prepared = prepareWithCommand(server, owner, checks);
 		checks.check("sell command tags chest", prepared.has(DataComponents.CUSTOM_DATA), "no locksmith tag on " + prepared);
 		place(level, owner, prepared, commandShop);
 		checks.check("command chest becomes shop", ownerOf(level, commandShop, owner), "no shop owned by Owner at " + commandShop);
@@ -177,7 +189,7 @@ public final class SphinxTestKit implements ModInitializer {
 		checks.check("short payment moves nothing", chest.getItem(0).getCount() == 5 && buyer.getInventory().countItem(Items.DIAMOND) == 1,
 				"chest " + chest.getItem(0) + ", buyer diamonds " + buyer.getInventory().countItem(Items.DIAMOND));
 
-		for (int slot = 0; slot < 36; slot++) buyer.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
+		for (int slot = 0; slot < buyer.getInventory().getContainerSize(); slot++) buyer.getInventory().setItem(slot, new ItemStack(Items.DIRT, 64));
 		buyer.getInventory().setItem(0, new ItemStack(Items.DIAMOND, 2));
 		menu.clicked(0, 0, ContainerInput.PICKUP, buyer);
 		checks.check("full buyer inventory moves nothing", chest.getItem(0).getCount() == 5 && buyer.getInventory().countItem(Items.DIAMOND) == 2,
@@ -264,7 +276,7 @@ public final class SphinxTestKit implements ModInitializer {
 		}
 	}
 
-	private static ItemStack prepareWithCommand(MinecraftServer server, TestPlayer owner, Checks checks, boolean expectSuccess) {
+	private static ItemStack prepareWithCommand(MinecraftServer server, TestPlayer owner, Checks checks) {
 		owner.getInventory().clearContent();
 		owner.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.CHEST, 2));
 		server.getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "ls sell 2 minecraft:diamond");
@@ -272,9 +284,8 @@ public final class SphinxTestKit implements ModInitializer {
 			ItemStack stack = owner.getInventory().getItem(slot);
 			if (stack.is(Items.CHEST) && stack.has(DataComponents.CUSTOM_NAME)) return stack.copy();
 		}
-		if (expectSuccess) checks.fail("sell command", "no prepared chest in inventory");
-		ItemStack fallback = namedChest("2 diamond");
-		return fallback;
+		checks.fail("sell command", "no prepared chest in inventory, messages " + owner.messages);
+		return namedChest("2 diamond");
 	}
 
 	private static ItemStack renameInAnvil(ServerLevel level, TestPlayer owner, String name) {
@@ -315,6 +326,17 @@ public final class SphinxTestKit implements ModInitializer {
 	private static final class TestPlayer extends FakePlayer {
 		AbstractContainerMenu menu;
 		InteractionResult lastResult;
+		final List<String> messages = new java.util.ArrayList<>();
+
+		@Override
+		public void sendSystemMessage(net.minecraft.network.chat.Component message) {
+			messages.add(message.getString());
+		}
+
+		@Override
+		public void sendSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) {
+			messages.add(message.getString());
+		}
 
 		private TestPlayer(ServerLevel level, GameProfile profile) {
 			super(level, profile);

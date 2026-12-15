@@ -5,7 +5,9 @@ import net.minecraft.commands.arguments.StringArgument;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.Suggestions;
 import com.mojang.brigadier.suggestion.SuggestionsBuilder;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.commands.arguments.IdentifierArgument;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.commands.CommandSourceStack;
@@ -25,6 +27,17 @@ import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
 public final class AydCommands {
+    /**
+     * Offers every member of every discovered ore family. Selecting any member
+     * changes the whole family, matching the behavior of {@link #familyFor}.
+     */
+    private static final SuggestionProvider<CommandSourceStack> ORE_BLOCKS = SuggestionProviders.serverOnly(
+            (server, context, builder) -> SuggestionContext.suggestResource(
+                    WorldgenState.catalog().families().stream()
+                            .flatMap(family -> family.blockIds().stream())
+                            .distinct()
+                            .sorted(Comparator.comparing(Identifier::toString)),
+                    builder));
     private static OreDensityConfigFile configFile;
 
     private AydCommands() {
@@ -38,7 +51,7 @@ public final class AydCommands {
         dispatcher.register(literal("ayd")
                 .requires(Permissions.DENSITY_EDIT.require())
                 .then(literal("set").then(argument("block", IdentifierArgument.id())
-                        .suggests(AydCommands::suggestOreBlocks)
+                        .suggests(ORE_BLOCKS)
                         .then(argument("multiplier", StringArgument.word()).executes(context -> set(
                                 context.getSource(),
                                 IdentifierArgument.getId(context, "block"),
@@ -47,7 +60,7 @@ public final class AydCommands {
                 .then(literal("reset")
                         .then(literal("all").executes(context -> resetAll(context.getSource())))
                         .then(argument("block", IdentifierArgument.id())
-                                .suggests(AydCommands::suggestOreBlocks)
+                                .suggests(ORE_BLOCKS)
                                 .executes(context -> reset(context.getSource(), IdentifierArgument.getId(context, "block")))))
                 .then(literal("list").executes(context -> list(context.getSource()))));
     }
@@ -110,21 +123,6 @@ public final class AydCommands {
         }
         if (!found) source.sendSuccess(() -> Component.literal("no ore density overrides are configured"), false);
         return 1;
-    }
-
-    /**
-     * Offers every member of every discovered ore family. Selecting any member
-     * changes the whole family, matching the behavior of {@link #familyFor}.
-     */
-    private static CompletableFuture<Suggestions> suggestOreBlocks(
-            CommandContext<CommandSourceStack> context, SuggestionsBuilder builder) {
-        return SuggestionContext.suggestResource(
-                WorldgenState.catalog().families().stream()
-                        .flatMap(family -> family.blockIds().stream())
-                        .distinct()
-                        .sorted(Comparator.comparing(Identifier::toString)),
-                builder
-        );
     }
 
     private static OreFamily familyFor(CommandSourceStack source, Identifier blockId) {

@@ -9,6 +9,7 @@ import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.commands.arguments.item.ItemArgument;
 import net.minecraft.commands.arguments.item.ItemInput;
 import net.minecraft.core.BlockPos;
@@ -30,8 +31,8 @@ import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
 public final class LocksmithCommands {
-	private static final SuggestionProvider<CommandSourceStack> REGION_NAME_SUGGESTIONS = (context, builder) -> SuggestionContext.suggest(
-			RegionStorage.get(context.getSource().getLevel()).regions().stream().map(RegionRecord::name), builder);
+	private static final SuggestionProvider<CommandSourceStack> REGION_NAME_SUGGESTIONS = SuggestionProviders.serverOnly(
+			(server, context, builder) -> SuggestionContext.suggest(RegionStorage.get(server).regions().stream().map(RegionRecord::name), builder));
 
 	private LocksmithCommands() {
 	}

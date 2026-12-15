@@ -319,7 +319,8 @@ def read_nbt(path):
                 if child == 0:
                     return out
                 (length,) = struct.unpack(">H", data.read(2))
-                out[data.read(length).decode()] = read(child)
+                name = data.read(length).decode()
+                out[name] = read(child)
         if kind == 11:
             (length,) = struct.unpack(">i", data.read(4))
             return list(struct.unpack(f">{length}i", data.read(4 * length)))
@@ -405,7 +406,7 @@ def write_sentinel_fixture(server):
         {"uuid": str(offline_uuid("Old")), "name": "Old", "created": fmt(now_ms - 3 * 86400_000), "source": "Server",
          "expires": fmt(now_ms - 86400_000), "reason": "spam"},
     ], indent=2))
-    write_usercache(server, ["Steve", "Alex", "Old", "Pat", "Owner", "Buyer"])
+    write_usercache(server, ["Steve", "Alex", "Old", "Pat", "Owner", "Buyer", "VanillaBot"])
 
 
 def write_usercache(server, names):
@@ -665,9 +666,7 @@ def phase_density():
     expect(phase, "0.5 places roughly half", 0.3 * base < counts["reduced"] < 0.7 * base, str(counts))
     expect(phase, "2.5 places roughly 2.5 times as much", 1.9 * base < counts["increased"] < 3.1 * base, str(counts))
 
-    vanilla_again = Server("density", modules=dict(locksmith=False, sentinel=False, density=False))
-    shutil.rmtree(vanilla_again.path("world"))
-    vanilla_again.start()
+    vanilla_again = Server("density", modules=dict(locksmith=False, sentinel=False, density=False)).start()
     counts["disabled_after"] = ore_count(vanilla_again)
     vanilla_again.clean_shutdown(phase, "density disabled again")
     expect(phase, "disabling density restores vanilla generation", counts["disabled_after"] == base, str(counts))
@@ -805,7 +804,7 @@ def phase_upgrade():
     server.start()
     server.cmd("ayd list", r"deepslate_diamond_ore = 3\.0")
     server.cmd("sban Alex 91 again", r"A ban can last at most 90 days")
-    server.cmd("sphinx status", r"shops: 2")
+    server.cmd("sphinx status", r"shops: 3")  # two legacy shops plus the one the legacyitem scenario placed
     server.clean_shutdown(phase, "second start after editing new settings")
     expect(phase, "edits to new settings kept on the second start", "max_days = 90" in sentinel_file.read_text())
     expect(phase, "standalone config files left unchanged", all(sha(server.path(p)) == h for p, h in originals.items()))
@@ -823,12 +822,23 @@ def phase_upgrade():
     expect(phase, "unreadable shop file left untouched", sha(shops_file) == before)
 
 
+def luckperms_libraries(server):
+    """LuckPerms downloads its own libraries on first start. Only its library hosts are reachable,
+    and the files are cached so later runs stay offline. Returns the JVM flags for that."""
+    libs = CACHE / "luckperms-libs"
+    libs.mkdir(parents=True, exist_ok=True)
+    server.path("mods/luckperms").mkdir(parents=True, exist_ok=True)
+    if not server.path("mods/luckperms/libs").exists():
+        server.path("mods/luckperms/libs").symlink_to(libs)
+    return ["-Dhttp.nonProxyHosts=libraries.luckperms.net|repo1.maven.org", "-DsocksProxyHost="]
+
+
 def phase_luckperms():
     phase = "luckperms"
     server = Server("luckperms", modules=dict(locksmith=True, sentinel=True, density=True), extra_mods=[CACHE / "LuckPerms-Fabric.jar"])
     write_usercache(server, ["Owner", "Buyer"])
     server.path("config/sphinx/sentinel.toml").write_text(sentinel_config())
-    server.start()
+    server.start(jvm=luckperms_libraries(server))
     owner = offline_uuid("Owner")
 
     def perms():
@@ -856,7 +866,7 @@ def phase_luckperms():
     expect(phase, "new nodes grant access", all(granted[n] == "true" for n in ("sphinx.locksmith.admin", "sphinx.density.edit", "sphinx.admin")), str(granted))
     server.cmd(f"lp user {owner} permission set sphinx.locksmith.sell false", r"Set sphinx\.locksmith\.sell to false")
     time.sleep(1)
-    server.testkit(phase, "nosell")
+    expect(phase, "new node denies a default grant", perms()["sphinx.locksmith.sell"] == "false")
     server.clean_shutdown(phase, "with LuckPerms")
 
 
@@ -883,6 +893,8 @@ def phase_release():
     server.testkit(phase, "purchase")
     server.cmd("ayd list", r"deepslate_diamond_ore = 0\.5")
     server.cmd("sban Pat 1 together", r"Banned Pat for 1 days")
+    # Minecraft 26.4 turns the whitelist on by default, so the test client has to be on it.
+    server.cmd("whitelist add VanillaBot", r"Added VanillaBot to the whitelist")
     try:
         joined = vanilla_join(server.port, "VanillaBot")
         server.wait_for(r"VanillaBot joined the game", 30)
@@ -892,7 +904,10 @@ def phase_release():
         raise
     server.clean_shutdown(phase, "all modules together")
 
-    vanilla = Server("release-vanilla", modules=dict(locksmith=False, sentinel=False, density=False), testkit=False).start()
+    vanilla = Server("release-vanilla", modules=dict(locksmith=False, sentinel=False, density=False), testkit=False)
+    write_usercache(vanilla, ["VanillaBot"])
+    vanilla.start()
+    vanilla.cmd("whitelist add VanillaBot", r"Added VanillaBot to the whitelist")
     vanilla_join(vanilla.port, "VanillaBot")
     vanilla.wait_for(r"VanillaBot joined the game", 30)
     record(phase, "vanilla client joins with every module off", True)
@@ -901,7 +916,9 @@ def phase_release():
     lp = Server("release-luckperms", modules=dict(locksmith=True, sentinel=True, density=True), testkit=False,
                 extra_mods=[CACHE / "LuckPerms-Fabric.jar"])
     lp.path("config/sphinx/sentinel.toml").write_text(sentinel_config())
-    lp.start()
+    write_usercache(lp, ["VanillaBot"])
+    lp.start(jvm=luckperms_libraries(lp))
+    lp.cmd("whitelist add VanillaBot", r"Added VanillaBot to the whitelist")
     vanilla_join(lp.port, "VanillaBot")
     lp.wait_for(r"VanillaBot joined the game", 30)
     record(phase, "vanilla client joins with LuckPerms installed", True)

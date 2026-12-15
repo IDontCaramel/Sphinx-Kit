@@ -75,6 +75,21 @@ class SentinelDataTest {
 	}
 
 	@Test
+	void eachSideLinksOnlyOnce() throws Exception {
+		UUID other = UUID.fromString("00000000-0000-0000-0000-000000000002");
+		try (SentinelData data = new SentinelData(dir.resolve("sentinel.db"))) {
+			data.open();
+			assertEquals(SentinelData.LinkResult.LINKED, data.tryLink("123456789012345678", PLAYER, "Steve"));
+			assertEquals(SentinelData.LinkResult.DISCORD_ALREADY_LINKED, data.tryLink("123456789012345678", other, "Alex"));
+			assertEquals(SentinelData.LinkResult.ACCOUNT_TAKEN, data.tryLink("223456789012345678", PLAYER, "Steve"));
+			data.updateName(PLAYER, "Steve2");
+			assertEquals("Steve2", data.linkByUuid(PLAYER).orElseThrow().name());
+			data.unlink("123456789012345678");
+			assertEquals(SentinelData.LinkResult.LINKED, data.tryLink("223456789012345678", PLAYER, "Steve2"));
+		}
+	}
+
+	@Test
 	void closedDatabaseFailsClearly() throws Exception {
 		SentinelData data = new SentinelData(dir.resolve("sentinel.db"));
 		data.open();
