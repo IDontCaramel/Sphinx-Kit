@@ -955,7 +955,7 @@ def phase_release():
 
     standalone = [make_stub_mod("locksmith", "Locksmith"), make_stub_mod("sentinel", "Sentinel"),
                   make_stub_mod("are-you-dense", "Are You Dense")]
-    real_sentinel = ROOT / "Sentinel/build/libs/sentinel-1.0.jar"
+    real_sentinel = ROOT.parent / "Sentinel/build/libs/sentinel-1.0.jar"
     if real_sentinel.exists():
         standalone.append(real_sentinel)
     for jar in standalone:
