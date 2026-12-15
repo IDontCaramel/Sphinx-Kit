@@ -1,0 +1,67 @@
+package net.caramel.sphinx.core;
+
+import net.fabricmc.fabric.api.permission.v1.PermissionContextOwner;
+import net.fabricmc.fabric.api.util.TriState;
+import net.minecraft.resources.Identifier;
+import net.minecraft.server.permissions.PermissionLevel;
+
+import java.util.function.IntSupplier;
+import java.util.function.Predicate;
+
+/**
+ * Permission nodes for Sphinx Kit. A permissions mod such as LuckPerms decides when it sets the node.
+ * Otherwise an older node that was explicitly granted or denied decides, and then the operator level.
+ */
+public enum Permissions {
+	ADMIN("admin", null, 4),
+	LOCKSMITH_ADMIN("locksmith.admin", null, 2),
+	LOCKSMITH_SELL("locksmith.sell", null, 0),
+	SENTINEL_BAN("sentinel.ban", Identifier.fromNamespaceAndPath("sentinel", "command.sban"), 3),
+	DENSITY_EDIT("density.edit", null, 2);
+
+	/** Sentinel's {@code /sentinel reload} node, honored for {@link #ADMIN} checks on that command. */
+	public static final Identifier LEGACY_SENTINEL_RELOAD = Identifier.fromNamespaceAndPath("sentinel", "command.reload");
+
+	private final Identifier node;
+	private final Identifier legacy;
+	private final int defaultLevel;
+
+	Permissions(String path, Identifier legacy, int defaultLevel) {
+		this.node = Identifier.fromNamespaceAndPath("sphinx", path);
+		this.legacy = legacy;
+		this.defaultLevel = defaultLevel;
+	}
+
+	/** The node as permission mods show it, for example {@code sphinx.locksmith.sell}. */
+	public String nodeName() {
+		return node.getNamespace() + "." + node.getPath();
+	}
+
+	public boolean check(PermissionContextOwner owner) {
+		return check(owner, legacy, defaultLevel);
+	}
+
+	/** Checks with a configured operator level in place of the default one. */
+	public boolean check(PermissionContextOwner owner, int level) {
+		return check(owner, legacy, level);
+	}
+
+	/** Checks with a different legacy node and operator level, for settings that move the default. */
+	public boolean check(PermissionContextOwner owner, Identifier legacyNode, int level) {
+		TriState explicit = owner.checkPermission(node);
+		if (explicit != TriState.DEFAULT) return explicit.get();
+		if (legacyNode != null) {
+			TriState old = owner.checkPermission(legacyNode);
+			if (old != TriState.DEFAULT) return old.get();
+		}
+		return owner.checkPermission(node, PermissionLevel.byId(level));
+	}
+
+	public <T extends PermissionContextOwner> Predicate<T> require() {
+		return this::check;
+	}
+
+	public <T extends PermissionContextOwner> Predicate<T> require(Identifier legacyNode, IntSupplier level) {
+		return owner -> check(owner, legacyNode, level.getAsInt());
+	}
+}

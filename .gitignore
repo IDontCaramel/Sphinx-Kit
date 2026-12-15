@@ -1,0 +1,11 @@
+.gradle/
+build/
+run/
+out/
+*.iml
+.idea/
+.DS_Store
+# Reference projects, kept out of this repository.
+/Sentinel/
+/SafeSale/
+/are-you-dense/
