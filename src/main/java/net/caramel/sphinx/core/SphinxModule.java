@@ -1,30 +1,48 @@
 package net.caramel.sphinx.core;
 
-import java.nio.file.Path;
 import java.util.List;
 
-/** A feature compiled into Sphinx Kit. Each module owns its settings, commands, handlers and data. */
-public interface SphinxModule {
-	/** Stable ID used in {@code sphinx.toml} and {@code /sphinx}. */
+/**
+ * A feature compiled into Sphinx Kit. Each module owns its settings, commands, handlers and data. Its settings
+ * live in its own table of {@code sphinx.toml}, which the core reads and writes for it.
+ *
+ * @param <S> the module's settings, immutable or never changed once read
+ */
+public interface SphinxModule<S> {
+	/** Stable ID, used as the module's table in {@code sphinx.toml} and in {@code /sphinx}. */
 	String id();
 
+	/** Name shown in status output, for example "Item Manager". */
+	String name();
+
+	SettingsFormat<S> format();
+
 	/**
-	 * Runs once at startup when the module is switched on. Throwing marks the module failed, and the
-	 * module then gets {@link #disabled}, so it must throw before it registers anything.
+	 * Runs once at startup when the module is switched on and its settings are valid. Throwing marks the module
+	 * failed, and the module then gets {@link #disabled}, so it must throw before it registers anything.
 	 */
-	void enable(Path configDir) throws Exception;
+	void enable(S settings) throws Exception;
 
 	/** Runs once at startup when the module is switched off or failed to start. */
-	default void disabled(Path configDir) {
+	default void disabled() {
+	}
+
+	/** Settings to start with when the module's table is invalid at startup, or null to fail the module. */
+	default S startupFallback() {
+		return null;
 	}
 
 	/**
-	 * Applies settings that are safe to change while running and returns a short result.
-	 * Throws when the settings are invalid; the module then keeps its previous settings.
-	 * Called off the server thread.
+	 * Makes newly saved or reloaded settings current. Runs while the settings lock is held, so it must not block:
+	 * no Discord, database or disk work.
 	 */
-	String reload() throws Exception;
+	void apply(S settings);
 
-	/** Lines for {@code /sphinx status}. Never includes secrets. */
+	/** Follows a reload outside the settings lock and off the server thread, for slow work. Returns a short result. */
+	default String reloaded() {
+		return "ok";
+	}
+
+	/** Lines for {@code /sphinx status}. Runs on the server thread, so it must not read files. Never includes secrets. */
 	List<String> status();
 }

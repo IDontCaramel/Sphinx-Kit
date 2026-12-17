@@ -1,7 +1,10 @@
 package net.caramel.sphinx.modules.sentinel;
 
-import net.caramel.sphinx.core.LegacyImport;
+import net.caramel.sphinx.core.ConfigStore;
+import net.caramel.sphinx.core.SettingsFormat;
+import net.caramel.sphinx.core.SphinxConfig;
 import net.caramel.sphinx.core.SphinxModule;
+import net.caramel.sphinx.core.TomlEdit;
 import net.caramel.sphinx.modules.sentinel.ban.BanManager;
 import net.caramel.sphinx.modules.sentinel.compat.LuckPermsCompat;
 import net.caramel.sphinx.modules.sentinel.config.IdSetting;
@@ -20,7 +23,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -32,7 +34,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 
 /** Discord whitelisting, account links and timed bans, formerly the Sentinel mod. */
-public final class SentinelModule implements SphinxModule {
+public final class SentinelModule implements SphinxModule<SentinelConfig> {
 	public static final Logger LOGGER = LoggerFactory.getLogger("sphinx/sentinel");
 	/** For blocking work (Mojang lookups, Discord requests) that must not run on the server thread. */
 	public static final ExecutorService EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
@@ -40,11 +42,10 @@ public final class SentinelModule implements SphinxModule {
 	private static final ExecutorService DATABASE =
 			Executors.newSingleThreadExecutor(Thread.ofPlatform().name("sentinel-database").daemon().factory());
 
-	private static final Path LEGACY_CONFIG_FILE = FabricLoader.getInstance().getConfigDir().resolve("sentinel.toml");
 	/** Kept where Sentinel stored it, so linked accounts and bans carry over without moving files. */
 	private static final Path DATA_FILE = FabricLoader.getInstance().getConfigDir().resolve("sentinel/sentinel.db");
 
-	private static volatile Path configFile;
+	/** The running settings, with the {@code SENTINEL_TOKEN} override applied. Never written to a file. */
 	private static volatile SentinelConfig config = new SentinelConfig();
 	private static volatile MinecraftServer server;
 	private static volatile DiscordBot bot;
@@ -102,11 +103,25 @@ public final class SentinelModule implements SphinxModule {
 	}
 
 	@Override
-	public void enable(Path configDir) throws Exception {
-		configFile = configDir.resolve("sentinel.toml");
-		LegacyImport.copyIfAbsent(LEGACY_CONFIG_FILE, configFile,
-				text -> text.stripTrailing() + "\n\n" + SentinelConfig.FEATURES_SECTION, LOGGER);
-		if (!loadConfig()) LOGGER.error("Discord features are off until {} is fixed and reloaded", configFile);
+	public String name() {
+		return "Sentinel";
+	}
+
+	@Override
+	public SettingsFormat<SentinelConfig> format() {
+		return SentinelConfig.FORMAT;
+	}
+
+	/** As before the shared file: invalid settings start Sentinel with its defaults, which keep Discord off. */
+	@Override
+	public SentinelConfig startupFallback() {
+		LOGGER.error("Discord features are off until {} is fixed and reloaded", SphinxConfig.SHOWN);
+		return new SentinelConfig();
+	}
+
+	@Override
+	public void enable(SentinelConfig settings) throws Exception {
+		apply(settings);
 		try {
 			data.open();
 		} catch (Exception e) {
@@ -163,8 +178,13 @@ public final class SentinelModule implements SphinxModule {
 	}
 
 	@Override
-	public String reload() throws IOException {
-		if (!loadConfig()) throw new IOException("sentinel.toml has errors, see the server log");
+	public void apply(SentinelConfig settings) {
+		config = settings.withEnvironmentToken();
+	}
+
+	/** Reconnects to Discord with the settings just applied. */
+	@Override
+	public String reloaded() {
 		return reconnect();
 	}
 
@@ -182,12 +202,11 @@ public final class SentinelModule implements SphinxModule {
 	}
 
 	/**
-	 * Re-reads the config and reconnects to Discord. Returns a short status for the command.
+	 * Re-reads Sentinel's settings and reconnects to Discord. Returns a short status for the command.
 	 * Blocks while the old connection shuts down, so call it off the server thread.
 	 */
 	static String reloadFromCommand() {
-		if (!loadConfig()) return "Config has errors, kept the old settings. See the server log.";
-		return reconnect();
+		return ConfigStore.current().reload("sentinel");
 	}
 
 	private static String reconnect() {
@@ -202,57 +221,28 @@ public final class SentinelModule implements SphinxModule {
 	}
 
 	/**
-	 * Saves a channel or role ID to the config file and applies it right away.
+	 * Saves a channel or role ID to sphinx.toml and applies it right away.
 	 * The Discord connection stays up, since only IDs change. On failure the file and the
 	 * running config are left as they were.
 	 */
-	public static synchronized void setId(IdSetting setting, String value) throws IOException {
-		String before = Files.readString(configFile);
-		try {
-			SentinelConfig.writeId(configFile, setting, value);
-		} catch (IOException | RuntimeException e) {
-			Files.writeString(configFile, before);
-			throw e;
+	public static void setId(IdSetting setting, String value) throws IOException {
+		if (!value.matches("\\d*")) throw new IllegalArgumentException("not a Discord ID");
+		String error = ConfigStore.current().edit("sentinel",
+				section -> List.of(new TomlEdit.Put(List.of("sentinel", setting.section), setting.key, value)));
+		if (error != null) throw new IOException(error);
+		if (!setting.get(config).equals(value)) {
+			throw new IOException("could not update sentinel." + setting.path() + " in " + SphinxConfig.SHOWN + ", see the server log");
 		}
-		SentinelConfig updated = readConfig();
-		if (updated != null && setting.get(updated).equals(value)) {
-			config = updated;
-			return;
-		}
-		Files.writeString(configFile, before);
-		throw new IOException("could not update " + setting.path() + " in " + configFile + ", see the server log");
-	}
-
-	private static synchronized boolean loadConfig() {
-		SentinelConfig loaded = readConfig();
-		if (loaded == null) return false;
-		config = loaded;
-		return true;
-	}
-
-	/** The config file, or null after logging why it can't be used. */
-	private static SentinelConfig readConfig() {
-		SentinelConfig loaded;
-		try {
-			loaded = SentinelConfig.load(configFile);
-		} catch (Exception e) {
-			LOGGER.error("Could not read {}: {}", configFile, e.getMessage());
-			return null;
-		}
-		List<String> problems = loaded.validate();
-		if (problems.isEmpty()) return loaded;
-		problems.forEach(p -> LOGGER.error("Config: {}", p));
-		return null;
 	}
 
 	/** Call while holding {@link #BOT_LOCK}. */
 	private static void startBot() {
 		if (!config.features.discord) {
-			LOGGER.info("Discord is turned off in {}", configFile);
+			LOGGER.info("Discord is turned off in {}", SphinxConfig.SHOWN);
 			return;
 		}
 		if (config.discord.token.isBlank() || config.discord.guildId.isBlank()) {
-			LOGGER.warn("Discord token or guild ID not set in {}, Discord features are off", configFile);
+			LOGGER.warn("Discord token or guild ID not set in {}, Discord features are off", SphinxConfig.SHOWN);
 			return;
 		}
 		try {

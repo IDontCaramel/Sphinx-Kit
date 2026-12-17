@@ -3,7 +3,7 @@
 
 Usage: python3 scripts/smoke_server.py --accept-eula [phase ...]
 
-Phases: core density locksmith sentinel upgrade luckperms release (default: all, in that order).
+Phases: core density locksmith sentinel upgrade luckperms item-manager release (default: all, in that order).
 
 Requires Java 25+ (JAVA_HOME), Python 3.11+, and network access for the first run, which downloads
 the Fabric server launcher, Fabric API and LuckPerms into build/smoke/cache. Every server runs in
@@ -52,6 +52,43 @@ SEED = 123
 # Test servers never see real credentials: Sentinel reads its bot token from SENTINEL_TOKEN.
 TEST_ENV = {k: v for k, v in os.environ.items() if not k.startswith("SENTINEL_")}
 RESULTS = []
+SPLIT_SENTINEL = ROOT / "src/test/resources/fixtures/sentinel-split.toml"
+# What /sphinx status shows, in order, for the broken files the phases write.
+STATUS_CLEAN = r"config/sphinx/sphinx\.toml: no problems found"
+STATUS_ITEM_RULE = (r"config/sphinx/sphinx\.toml · line \d+, column \d+$",
+                    r"Item Manager · item-manager\.items\.diamond\.rate must be a number from 0 to 100\.$",
+                    r"Last reload failed for Item Manager\. Previous settings remain active\.")
+STATUS_INVALID_TOML = (r"config/sphinx/sphinx\.toml · line 2, column 11$", r"Invalid TOML\. No settings were applied\.")
+
+
+def toml_key(key):
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else json.dumps(key, ensure_ascii=False)
+
+
+def toml_value(value):
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, (int, float)):
+        return repr(value)
+    if isinstance(value, str):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, list):
+        return "[" + ", ".join(toml_value(v) for v in value) + "]"
+    raise TypeError(value)
+
+
+def toml_dump(tables, prefix=()):
+    """Writes nested dicts as TOML tables, the way Sphinx Kit lays out sphinx.toml."""
+    lines = []
+    scalars = {k: v for k, v in tables.items() if not isinstance(v, dict)}
+    children = {k: v for k, v in tables.items() if isinstance(v, dict)}
+    if prefix and (scalars or not children):
+        lines.append("[" + ".".join(toml_key(k) for k in prefix) + "]")
+        lines += [f"{toml_key(k)} = {toml_value(v)}" for k, v in scalars.items()]
+        lines.append("")
+    for key, child in children.items():
+        lines.append(toml_dump(child, prefix + (key,)))
+    return "\n".join(lines)
 
 
 def offline_uuid(name):
@@ -129,20 +166,53 @@ class Server:
             f"simulation-distance=2\nspawn-chunk-radius=0\nlevel-seed={SEED}\nmax-tick-time=0\n"
             "network-compression-threshold=-1\nsync-chunk-writes=true\nenforce-secure-profile=false\n")
 
-    def modules(self, locksmith=True, sentinel=True, density=True):
-        (self.dir / "config/sphinx/sphinx.toml").write_text(
-            f"[modules]\nlocksmith = {str(locksmith).lower()}\nsentinel = {str(sentinel).lower()}\n"
-            f"density = {str(density).lower()}\n")
+    def modules(self, locksmith=True, sentinel=True, density=True, item_manager=None, legacy=False):
+        """Sets each module's enabled switch in sphinx.toml, keeping its other settings.
+
+        legacy=True writes the old switches-only file instead, for upgrade tests. With item_manager=None
+        that file has only the three original switches."""
+        switches = {"locksmith": locksmith, "sentinel": sentinel, "density": density, "item-manager": item_manager}
+        if legacy:
+            text = "[modules]\n" + "".join(f"{k} = {str(v).lower()}\n" for k, v in switches.items() if v is not None)
+            self.settings_file.write_text(text)
+            return
+        settings = self.settings()
+        for module, enabled in switches.items():
+            settings.setdefault(module, {})["enabled"] = True if enabled is None else enabled
+        self.write_settings(settings)
+
+    @property
+    def settings_file(self):
+        return self.dir / "config/sphinx/sphinx.toml"
+
+    def settings(self):
+        """sphinx.toml as a dict, or empty when there is none."""
+        return tomllib.loads(self.settings_file.read_text()) if self.settings_file.exists() else {}
+
+    def write_settings(self, settings):
+        self.settings_file.write_text(toml_dump(settings))
+
+    def set_table(self, module, table):
+        """Replaces one module's settings, keeping its enabled switch."""
+        settings = self.settings()
+        enabled = settings.get(module, {}).get("enabled", True)
+        settings[module] = {"enabled": enabled, **table}
+        self.write_settings(settings)
+
+    def split_files(self):
+        """Settings files under config/sphinx other than sphinx.toml and its backups."""
+        return sorted(p.name for p in (self.dir / "config/sphinx").glob("*.toml") if p.name != "sphinx.toml")
 
     def path(self, relative):
         return self.dir / relative
 
-    def start(self, jvm=(), expect_boot=True):
+    def start(self, jvm=(), expect_boot=True, env=None):
         self.lines = []
+        self.area_ready = False
         self.events = queue.Queue()
         self.process = subprocess.Popen(
             [JAVA, "-Xmx2G", *OFFLINE_NETWORK, *jvm, "-jar", str(CACHE / "fabric-server-launch.jar"), "nogui"],
-            cwd=self.dir, env=TEST_ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            cwd=self.dir, env={**TEST_ENV, **(env or {})}, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
         def collect():
             for line in self.process.stdout:
@@ -171,6 +241,15 @@ class Server:
             if match:
                 return match
 
+    def seen(self, pattern, timeout=60):
+        """Waits until any line logged so far matches, whatever was waited for before."""
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if any(re.search(pattern, line) for line in list(self.lines)):
+                return True
+            time.sleep(0.2)
+        return False
+
     def send(self, command):
         self.process.stdin.write(command + "\n")
         self.process.stdin.flush()
@@ -179,7 +258,32 @@ class Server:
         self.send(command)
         return self.wait_for(pattern, timeout)
 
+    def status(self, *patterns, timeout=60):
+        """Runs /sphinx status and waits for lines matching each pattern, in order. Returns the reply's lines."""
+        start = len(self.lines)
+        self.send("sphinx status")
+        for pattern in patterns:
+            self.wait_for(pattern, timeout)
+        time.sleep(1)
+        return self.lines[start:]
+
+    def prepare_area(self, timeout=60):
+        """Force-loads the Item Manager scenario area and waits until its entities tick."""
+        deadline = time.time() + timeout
+        while True:
+            start = len(self.lines)
+            self.send("sphinxtest im-prepare")
+            self.wait_for(r"SPHINXTEST DONE im-prepare failures=", timeout)
+            if not any("SPHINXTEST FAIL" in line for line in self.lines[start:]):
+                self.area_ready = True
+                return
+            if time.time() > deadline:
+                raise AssertionError("the Item Manager scenario area never became entity-ticking")
+            time.sleep(0.5)
+
     def testkit(self, phase, scenario, timeout=180):
+        if scenario.startswith("im-") and not self.area_ready:
+            self.prepare_area()
         start = len(self.lines)
         self.send(f"sphinxtest {scenario}")
         self.wait_for(rf"SPHINXTEST DONE {scenario} failures=", timeout)
@@ -417,8 +521,17 @@ def write_usercache(server, names):
         [{"name": n, "uuid": str(offline_uuid(n)), "expiresOn": expires} for n in names]))
 
 
+def sentinel_settings(guild="123456789012345678", bans=True):
+    """Sentinel's table in sphinx.toml with fake credentials. The network to Discord is blocked."""
+    return {"discord": {"enabled": True, "token": "sphinx-smoke-test-token", "guild_id": guild},
+            "whitelist": {"enabled": True, "channel_id": "223456789012345678"},
+            "bans": {"enabled": bans, "log_channel_id": "323456789012345678", "banned_role_id": "423456789012345678",
+                     "max_days": 30, "expiry_check_interval": 5, "timezone": "UTC"},
+            "permissions": {"sban_level": 3, "reload_level": 4}}
+
+
 def sentinel_config(guild="123456789012345678", bans=True, extra=""):
-    """Fake credentials. The token is not a real Discord token and the network to Discord is blocked."""
+    """The split sentinel.toml of Sphinx Kit before the combined file, for upgrade tests. Fake credentials."""
     return f"""[discord]
 token = "sphinx-smoke-test-token"
 guild_id = "{guild}"
@@ -564,43 +677,73 @@ def vanilla_join(port, name):
 
 def phase_core():
     phase = "core"
-    server = Server("core", modules=dict(locksmith=False, sentinel=False, density=False)).start()
+    fresh = Server("core-fresh", modules=None, testkit=False)
+    shutil.rmtree(fresh.path("config/sphinx"))
+    fresh.start()
+    generated = fresh.settings_file.read_text()
+    (WORK / "generated-sphinx.toml").write_text(generated)
+    settings = fresh.settings()
+    expect(phase, "a fresh install generates one file with every module on",
+           [m for m in settings] == ["locksmith", "sentinel", "density", "item-manager"]
+           and all(settings[m]["enabled"] for m in settings), str(settings))
+    expect(phase, "the generated file holds every current setting and no comments",
+           "#" not in generated and settings["locksmith"]["default_spawn_radius"] == 100
+           and len(settings["sentinel"]["whitelist"]) == 9 and len(settings["sentinel"]["bans"]) == 9
+           and settings["sentinel"]["bans"]["log_message"] == "{user}\nBan ends: {ends}\nReason: {reason}"
+           and settings["density"] == {"enabled": True, "ores": {}}
+           and settings["item-manager"] == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True},
+           generated)
+    expect(phase, "a fresh install writes no other settings files", fresh.split_files() == [], str(fresh.split_files()))
+    fresh.clean_shutdown(phase, "fresh install")
+
+    server = Server("core", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False)).start()
     expect(phase, "every module reports disabled at startup",
-           all(re.search(rf"Module {m} is disabled", server.log) for m in ("locksmith", "sentinel", "density")))
-    for module in ("locksmith", "sentinel", "density"):
+           all(re.search(rf"Module {m} is disabled", server.log) for m in ("locksmith", "sentinel", "density", "item-manager")))
+    for module in ("locksmith", "sentinel", "density", "item-manager"):
         server.cmd("sphinx modules", rf"{module}: disabled")
     record(phase, "/sphinx modules lists disabled modules", True)
     server.cmd("sphinx", r"Sphinx Kit " + re.escape(PROPS["version"]))
     server.cmd("sphinx status", r"density: disabled")
-    for command in ("ls sell 1 minecraft:dirt", "ayd list", "sban Steve 1 test", "sentinel reload"):
+    for command in ("ls sell 1 minecraft:dirt", "ayd list", "sban Steve 1 test", "sentinel reload", "im rates diamond 2"):
         server.cmd(command, r"Unknown or incomplete command|Incorrect argument")
     record(phase, "disabled modules register no commands", True)
     expect(phase, "density leaves world generation alone", "ore families" not in server.log)
     expect(phase, "sentinel creates no database when disabled", not server.path("config/sentinel/sentinel.db").exists())
-    expect(phase, "disabled modules write no settings files",
-           not any(server.path(f"config/sphinx/{n}.toml").exists() for n in ("locksmith", "sentinel", "density")))
+    expect(phase, "disabled modules write no settings files", server.split_files() == [], str(server.split_files()))
 
     # A change to the module switches waits for a restart.
-    server.modules(locksmith=True, sentinel=False, density=False)
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False)
     server.cmd("sphinx reload", r"sphinx.toml: ok")
     server.cmd("sphinx modules", r"locksmith: disabled \(enabled after restart\)")
     record(phase, "switch changes are reported as pending restart", True)
-    server.path("config/sphinx/sphinx.toml").write_text("[modules]\nlocksmith = maybe\n")
-    server.cmd("sphinx reload", r"sphinx.toml: line 2, column \d+: .*kept the last valid settings")
-    server.cmd("sphinx status", r"sphinx.toml: line 2, column \d+: .*\(using the last valid settings\)")
+    server.settings_file.write_text("[locksmith]\nenabled = maybe\n")
+    server.cmd("sphinx reload", r"config/sphinx/sphinx\.toml · line 2, column 11: Invalid TOML\.")
+    server.wait_for(r"No settings were applied\.")
+    server.status(*STATUS_INVALID_TOML)
     server.cmd("sphinx modules", r"locksmith: disabled \(enabled after restart\)")
     record(phase, "invalid sphinx.toml on reload keeps the last valid settings", True)
     server.testkit(phase, "touch")
     server.clean_shutdown(phase, "all modules off")
     expect(phase, "switched-off Locksmith writes no world data", not server.path("world/data/locksmith").exists())
 
-    bad = Server("core-invalid", modules=None)
-    bad.path("config/sphinx/sphinx.toml").write_text("[modules]\nshops = true\n")
-    bad.start(expect_boot=False)
-    code = bad.wait_exit()
-    # The launcher logs the failed entrypoint and exits with 0, so check that the server never finished starting.
-    expect(phase, "invalid sphinx.toml stops startup with a clear error",
-           "Done (" not in bad.log and re.search(r"sphinx.toml is invalid: unknown module \"shops\"", bad.log), f"exit {code}")
+    for name, text, pattern in (
+            ("unknown module", "[modules]\nshops = true\n",
+             r"Sphinx Kit cannot start: config/sphinx/sphinx\.toml · line 2, column 9: modules\.shops is not a Sphinx Kit module"),
+            ("malformed root", "[locksmith]\nenabled = true\n\n[sentinel.discord]\ntoken = \"fake-secret-in-a-broken-file\n",
+             r"Sphinx Kit cannot start: config/sphinx/sphinx\.toml · line 5, column \d+: Invalid TOML\. Fix the file"),
+            ("mixed layout", "[modules]\nlocksmith = true\n\n[density]\nenabled = true\n",
+             r"Sphinx Kit cannot start: config/sphinx/sphinx\.toml · line 1, column 1: modules is the old switch table and cannot be mixed"),
+            ("unclear switch", "[locksmith]\nenabled = \"yes\"\n",
+             r"Sphinx Kit cannot start: config/sphinx/sphinx\.toml · line 2, column 11: Locksmith · locksmith\.enabled must be true or false")):
+        bad = Server("core-invalid", modules=None)
+        bad.settings_file.write_text(text)
+        bad.start(expect_boot=False)
+        code = bad.wait_exit()
+        # The launcher logs the failed entrypoint and exits with 0, so check that the server never finished starting.
+        expect(phase, f"{name} in sphinx.toml stops startup with its location",
+               "Done (" not in bad.log and re.search(pattern, bad.log) is not None, f"exit {code}")
+        expect(phase, f"{name}: the file is left as it was and no secret is logged",
+               bad.settings_file.read_text() == text and "fake-secret" not in bad.log)
 
 
 def ore_count(server):
@@ -609,16 +752,19 @@ def ore_count(server):
     return int(match.group(1))
 
 
+def ores(server):
+    return server.settings()["density"].get("ores", {})
+
+
 def phase_density():
     phase = "density"
     counts = {}
 
-    vanilla = Server("density", modules=dict(locksmith=False, sentinel=False, density=False)).start()
+    vanilla = Server("density", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False)).start()
     counts["disabled"] = ore_count(vanilla)
     vanilla.clean_shutdown(phase, "density disabled")
 
-    server = Server("density", modules=dict(locksmith=False, sentinel=False, density=True))
-    config = server.path("config/sphinx/density.toml")
+    server = Server("density", modules=dict(locksmith=False, sentinel=False, density=True, item_manager=False))
     server.start()
     expect(phase, "default config generates no overrides",
            re.search(r"discovered [1-9]\d* ore families and generated 0 placed feature overrides", server.log))
@@ -627,7 +773,7 @@ def phase_density():
     server.clean_shutdown(phase, "density default")
 
     shutil.rmtree(server.path("world"))
-    config.write_text('[ores]\n"minecraft:diamond_ore" = 0.0\n"minecraft:deepslate_diamond_ore" = 0.0\n')
+    server.set_table("density", {"ores": {"minecraft:diamond_ore": 0.0, "minecraft:deepslate_diamond_ore": 0.0}})
     server.start()
     expect(phase, "zero multiplier generates overrides",
            re.search(r"discovered [1-9]\d* ore families and generated [1-9]\d* placed feature overrides", server.log))
@@ -637,8 +783,8 @@ def phase_density():
     server.cmd("ayd list", r"deepslate_diamond_ore = 0\.0 -> 0\.5")
     server.cmd("sphinx status", r"1 ore families change after a restart")
     record(phase, "/ayd and /sphinx status report the pending change", True)
-    expect(phase, "/ayd set writes the whole family", tomllib.loads(config.read_text())["ores"] ==
-           {"minecraft:diamond_ore": 0.5, "minecraft:deepslate_diamond_ore": 0.5})
+    expect(phase, "/ayd set writes the whole family", ores(server) ==
+           {"minecraft:diamond_ore": 0.5, "minecraft:deepslate_diamond_ore": 0.5}, str(ores(server)))
     server.clean_shutdown(phase, "density zero")
 
     shutil.rmtree(server.path("world"))
@@ -647,16 +793,22 @@ def phase_density():
     record(phase, "restart applies the pending multiplier", True)
     counts["reduced"] = ore_count(server)
     server.cmd("ayd set minecraft:diamond_ore NaN", r"multiplier must be a finite number")
-    config.write_text('[ores]\n"minecraft:diamond_ore" = "lots"\n')
-    server.cmd("sphinx reload", r"density: density.toml: minecraft:diamond_ore: Multiplier must be a number, kept the last valid settings")
+    valid = server.settings_file.read_text()
+    server.set_table("density", {"ores": {"minecraft:diamond_ore": "lots"}})
+    invalid = server.settings_file.read_text()
+    server.cmd("sphinx reload", r'density: Density · density\.ores\."minecraft:diamond_ore" must be a number from 0 to 10\. Kept the previous settings\.')
     server.cmd("ayd list", r"deepslate_diamond_ore = 0\.5")
-    record(phase, "invalid density.toml on reload keeps the last valid settings", True)
+    record(phase, "invalid density settings on reload keep the last valid settings", True)
+    server.cmd("ayd reset all", r"could not save ore density config: the Density settings in config/sphinx/sphinx\.toml changed since they were applied; run /sphinx reload first")
+    expect(phase, "/ayd refuses to overwrite an unapplied edit", server.settings_file.read_text() == invalid)
+    server.settings_file.write_text(valid)
+    server.cmd("sphinx reload", r"density: ok")
     server.cmd("ayd reset all", r"reset all ore overrides")
-    expect(phase, "reset all clears the file", tomllib.loads(config.read_text())["ores"] == {})
+    expect(phase, "reset all clears the multipliers", ores(server) == {}, str(ores(server)))
     server.clean_shutdown(phase, "density reduced")
 
     shutil.rmtree(server.path("world"))
-    config.write_text('[ores]\n"minecraft:diamond_ore" = 2.5\n"minecraft:deepslate_diamond_ore" = 2.5\n')
+    server.set_table("density", {"ores": {"minecraft:diamond_ore": 2.5, "minecraft:deepslate_diamond_ore": 2.5}})
     server.start()
     server.cmd("ayd list", r"deepslate_diamond_ore = 2\.5")
     counts["increased"] = ore_count(server)
@@ -670,7 +822,7 @@ def phase_density():
     expect(phase, "0.5 places roughly half", 0.3 * base < counts["reduced"] < 0.7 * base, str(counts))
     expect(phase, "2.5 places roughly 2.5 times as much", 1.9 * base < counts["increased"] < 3.1 * base, str(counts))
 
-    vanilla_again = Server("density", modules=dict(locksmith=False, sentinel=False, density=False)).start()
+    vanilla_again = Server("density", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False)).start()
     counts["disabled_after"] = ore_count(vanilla_again)
     vanilla_again.clean_shutdown(phase, "density disabled again")
     expect(phase, "disabling density restores vanilla generation", counts["disabled_after"] == base, str(counts))
@@ -678,10 +830,11 @@ def phase_density():
 
 def phase_locksmith():
     phase = "locksmith"
-    server = Server("locksmith", modules=dict(locksmith=True, sentinel=False, density=False))
+    server = Server("locksmith", modules=dict(locksmith=True, sentinel=False, density=False, item_manager=False))
     write_usercache(server, ["Owner", "Buyer"])
     server.start()
-    expect(phase, "locksmith.toml created with defaults", "default_spawn_radius = 100" in server.path("config/sphinx/locksmith.toml").read_text())
+    server.cmd("sphinx status", r"spawn radius: 100")
+    expect(phase, "Locksmith starts with its defaults and writes no locksmith.toml", server.split_files() == [])
     server.testkit(phase, "create")
     server.testkit(phase, "purchase")
     server.cmd("sphinx status", r"shops: 2")
@@ -694,27 +847,27 @@ def phase_locksmith():
     server.testkit(phase, "legacyitem")
     server.cmd("ls region spawnradius 64", r"Spawn radius set to 64")
     server.cmd("ls region enforce false", r"Region enforcement set to false")
-    server.path("config/sphinx/locksmith.toml").write_text("[shops]\ndefault_spawn_radius = -5\n")
-    server.cmd("sphinx reload", r"locksmith: locksmith.toml: shops.default_spawn_radius must be .*kept the last valid settings")
-    record(phase, "invalid locksmith.toml on reload keeps the last valid settings", True)
-    server.path("config/sphinx/locksmith.toml").write_text("[shops]\ndefault_spawn_radius = 100\n")
+    server.set_table("locksmith", {"default_spawn_radius": -5})
+    server.cmd("sphinx reload", r"locksmith: Locksmith · locksmith\.default_spawn_radius must be a whole number of at least 0\. Kept the previous settings\.")
+    record(phase, "invalid Locksmith settings on reload keep the last valid settings", True)
+    server.set_table("locksmith", {"default_spawn_radius": 100})
     server.clean_shutdown(phase, "locksmith restart")
 
-    server.modules(locksmith=False, sentinel=False, density=False)
+    server.modules(locksmith=False, sentinel=False, density=False, item_manager=False)
     server.start()
     server.testkit(phase, "disabled")
     server.clean_shutdown(phase, "locksmith disabled")
 
     # A Locksmith that fails to start must still keep shop chests closed.
-    server.modules(locksmith=True, sentinel=False, density=False)
-    server.path("config/sphinx/locksmith.toml").write_text("[shops]\ndefault_spawn_radius = -1\n")
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False)
+    server.set_table("locksmith", {"default_spawn_radius": -1})
     server.start()
     server.cmd("sphinx modules", r"locksmith: failed")
     server.testkit(phase, "protected")
-    server.path("config/sphinx/locksmith.toml").write_text("[shops]\ndefault_spawn_radius = 100\n")
+    server.set_table("locksmith", {"default_spawn_radius": 100})
     server.clean_shutdown(phase, "locksmith failed to start")
 
-    server.modules(locksmith=True, sentinel=False, density=False)
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False)
     server.start()
     server.cmd("ls region list", r"Region enforcement: false")
     server.cmd("ls region list", r"Spawn radius: 64")
@@ -726,13 +879,14 @@ def phase_locksmith():
 
 def phase_sentinel():
     phase = "sentinel"
-    server = Server("sentinel", modules=dict(locksmith=False, sentinel=True, density=False))
+    server = Server("sentinel", modules=dict(locksmith=False, sentinel=True, density=False, item_manager=False))
     write_sentinel_fixture(server)
-    server.path("config/sphinx/sentinel.toml").write_text(sentinel_config())
-    server.start()
+    server.set_table("sentinel", sentinel_settings())
+    # The environment token overrides the file's token while running and must never be written or logged.
+    server.start(env={"SENTINEL_TOKEN": "sphinx-env-only-token"})
     server.cmd("sphinx status", r"discord: (not connected|connecting|attempting|logging|waiting|initializing|failed|login)")
     record(phase, "Discord outage is reported without secrets", "sphinx-smoke-test-token" not in server.log)
-    expect(phase, "expired ban lifted at startup", server.wait_for(r"Ban of Old expired", 30) is not None)
+    expect(phase, "expired ban lifted at startup", server.seen(r"Ban of Old expired", 30))
     time.sleep(1)
     server.cmd("sban Pat 2 testing outages", r"Banned Pat for 2 days: testing outages")
     record(phase, "/sban works while Discord is down", True)
@@ -744,18 +898,33 @@ def phase_sentinel():
     server.wait_for(r"Ban of Pat was pardoned", 30)
     record(phase, "pardon lifts the Sentinel ban", True)
 
-    server.path("config/sphinx/sentinel.toml").write_text(sentinel_config(guild="not-a-guild"))
-    server.cmd("sentinel reload", r"Config has errors, kept the old settings")
-    server.cmd("sphinx reload", r"sentinel: sentinel.toml has errors.*kept the last valid settings")
+    server.set_table("sentinel", sentinel_settings(guild="not-a-guild"))
+    guild_error = r"Sentinel · sentinel\.discord\.guild_id must be empty or a Discord ID of 17 to 20 digits\. Kept the previous settings\."
+    server.cmd("sentinel reload", guild_error)
+    server.cmd("sphinx reload", r"sentinel: " + guild_error)
     server.cmd("sphinx status", r"features: discord=true, whitelist=true, bans=true")
-    record(phase, "invalid sentinel.toml on reload keeps the last valid settings", True)
-    server.path("config/sphinx/sentinel.toml").write_text(sentinel_config(bans=False))
+    record(phase, "invalid Sentinel settings on reload keep the last valid settings", True)
+    expect(phase, "the invalid value is not echoed", "not-a-guild" not in server.log)
+    server.set_table("sentinel", sentinel_settings(bans=False))
     server.cmd("sentinel reload", r"Sentinel reloaded")
     server.cmd("sban Steve 1 off", r"Unknown or incomplete command")
     record(phase, "bans feature switch removes /sban", True)
-    server.path("config/sphinx/sentinel.toml").write_text(sentinel_config())
+    server.set_table("sentinel", sentinel_settings())
     server.cmd("sentinel reload", r"Sentinel reloaded")
     server.cmd("sban Steve 1 linked", r"Banned Steve for 1 days")
+
+    # Sentinel's own Discord ID save path, driven from a thread like Discord's.
+    before = server.settings()
+    server.testkit(phase, "sentinel-ids")
+    after = server.settings()
+    expect(phase, "Discord ID edits change only their keys", after["sentinel"]["whitelist"].pop("channel_id") == "923456789012345678"
+           and after["sentinel"]["bans"].pop("banned_role_id") == ""
+           and before["sentinel"]["whitelist"].pop("channel_id") and before["sentinel"]["bans"].pop("banned_role_id")
+           and after == before, str(after))
+    server.cmd("sentinel reload", r"Sentinel reloaded")
+    server.cmd("sphinx status", r"features: discord=true")
+    expect(phase, "the environment token is never written or logged",
+           "sphinx-env-only-token" not in server.settings_file.read_text() and "sphinx-env-only-token" not in server.log)
     server.clean_shutdown(phase, "sentinel alone")
 
     bans = {row[1]: row for row in db_rows(server, "bans")}
@@ -781,7 +950,7 @@ def phase_upgrade():
     world = server.path("world")
     write_legacy_locksmith(world)
     write_sentinel_fixture(server)
-    legacy_sentinel = (ROOT / "src/main/resources/sentinel-default.toml").read_text()
+    legacy_sentinel = SPLIT_SENTINEL.read_text()
     legacy_sentinel = re.sub(r"(?s)\n\[features\].*", "\n", legacy_sentinel)
     legacy_sentinel = legacy_sentinel.replace('guild_id = ""', 'guild_id = "123456789012345678"').replace("sban_level = 3", "sban_level = 2")
     server.path("config/sentinel.toml").write_text(legacy_sentinel)
@@ -789,11 +958,15 @@ def phase_upgrade():
     originals = {p: sha(server.path(p)) for p in ("config/sentinel.toml", "config/are-you-dense.toml")}
     shutil.rmtree(server.path("config/sphinx"))
     server.start()
-    expect(phase, "sphinx.toml created with every module on", tomllib.loads(server.path("config/sphinx/sphinx.toml").read_text())["modules"]
-           == {"locksmith": True, "sentinel": True, "density": True})
-    expect(phase, "Sentinel settings imported", tomllib.loads(server.path("config/sphinx/sentinel.toml").read_text())["permissions"]["sban_level"] == 2)
-    expect(phase, "Are You Dense settings imported", tomllib.loads(server.path("config/sphinx/density.toml").read_text())["ores"]
+    settings = server.settings()
+    expect(phase, "sphinx.toml created with every module on",
+           {m: settings[m]["enabled"] for m in settings} == {"locksmith": True, "sentinel": True, "density": True, "item-manager": True})
+    expect(phase, "Sentinel settings imported", settings["sentinel"]["permissions"]["sban_level"] == 2
+           and settings["sentinel"]["discord"]["guild_id"] == "123456789012345678", str(settings["sentinel"]))
+    expect(phase, "Are You Dense settings imported", settings["density"]["ores"]
            == {"minecraft:diamond_ore": 0.25, "minecraft:deepslate_diamond_ore": 0.25})
+    expect(phase, "no split settings files or backups are created", server.split_files() == []
+           and not list(server.path("config/sphinx").glob("*.bak")), str(server.split_files()))
     server.cmd("ayd list", r"deepslate_diamond_ore = 0\.25")
     server.cmd("ls region list", r"Region enforcement: false")
     server.cmd("ls region list", r"Spawn radius: 42")
@@ -812,16 +985,17 @@ def phase_upgrade():
            str(shops))
     expect(phase, "shop ownership preserved", all(s["Owner"] == uuid_ints(offline_uuid("Owner")) for s in shops))
 
-    sentinel_file = server.path("config/sphinx/sentinel.toml")
-    sentinel_file.write_text(sentinel_file.read_text().replace("max_days = 365", "max_days = 90"))
-    density_file = server.path("config/sphinx/density.toml")
-    density_file.write_text('[ores]\n"minecraft:diamond_ore" = 3.0\n"minecraft:deepslate_diamond_ore" = 3.0\n')
+    edited = server.settings_file.read_text().replace("max_days = 365", "max_days = 90") \
+        .replace('"minecraft:diamond_ore" = 0.25', '"minecraft:diamond_ore" = 3.0') \
+        .replace('"minecraft:deepslate_diamond_ore" = 0.25', '"minecraft:deepslate_diamond_ore" = 3.0')
+    server.settings_file.write_text(edited)
     server.start()
     server.cmd("ayd list", r"deepslate_diamond_ore = 3\.0")
     server.cmd("sban Alex 91 again", r"A ban can last at most 90 days")
     server.cmd("sphinx status", r"shops: 3")  # two legacy shops plus the one the legacyitem scenario placed
     server.clean_shutdown(phase, "second start after editing new settings")
-    expect(phase, "edits to new settings kept on the second start", "max_days = 90" in sentinel_file.read_text())
+    expect(phase, "edits to new settings kept on the second start", "max_days = 90" in server.settings_file.read_text()
+           and server.settings()["density"]["ores"]["minecraft:diamond_ore"] == 3.0)
     expect(phase, "standalone config files left unchanged", all(sha(server.path(p)) == h for p, h in originals.items()))
     shops_again = read_nbt(world / "data/locksmith/shops.dat")["data"]["Shops"]
     expect(phase, "no shop records lost or duplicated", len(shops_again) == 4, str(shops_again))
@@ -849,6 +1023,58 @@ def phase_upgrade():
         expect(phase, f"{label} stops the server", re.search(rf"Could not read .*{name}\.dat", server.log) is not None, f"exit {code}")
         expect(phase, f"{label} left untouched", sha(target) == before)
     write_legacy_locksmith(world)
+    phase_upgrade_split()
+
+
+def phase_upgrade_split():
+    """Sphinx Kit before the combined file: a three-module switches file and one settings file per module."""
+    phase = "upgrade"
+    server = Server("upgrade-split", modules=dict(locksmith=True, sentinel=True, density=True), extra_mods=())
+    server.modules(locksmith=True, sentinel=True, density=True, legacy=True)
+    switches = server.settings_file.read_text().replace("[modules]", "# Sphinx Kit modules\n[modules]")
+    server.settings_file.write_text(switches)
+    write_sentinel_fixture(server)
+    sphinx = server.path("config/sphinx")
+    (sphinx / "locksmith.toml").write_text("# Locksmith shop settings.\n[shops]\n# radius\ndefault_spawn_radius = 48\n")
+    (sphinx / "sentinel.toml").write_text(sentinel_config(extra="").replace("max_days = 30", "max_days = 21"))
+    (sphinx / "density.toml").write_text('[ores]\n"minecraft:diamond_ore" = 0.5\n"minecraft:deepslate_diamond_ore" = 0.5\n')
+    (sphinx / "item-manager.toml").write_text('# rules\n[limits]\ncount_bundle_contents = true\ncount_shulker_contents = false\n\n[items."minecraft:elytra"]\nlimit = 1\n')
+    # A stale standalone file loses to config/sphinx/density.toml.
+    server.path("config/are-you-dense.toml").write_text('[ores]\n"minecraft:diamond_ore" = 9.0\n')
+    sources = ["config/sphinx/sphinx.toml", "config/sphinx/locksmith.toml", "config/sphinx/sentinel.toml",
+               "config/sphinx/density.toml", "config/sphinx/item-manager.toml", "config/are-you-dense.toml"]
+    originals = {p: sha(server.path(p)) for p in sources}
+    server.start()
+    backup = sphinx / "sphinx.toml.switches.bak"
+    expect(phase, "split upgrade backs up the exact switches file", backup.exists() and sha(backup) == originals["config/sphinx/sphinx.toml"])
+    settings = server.settings()
+    expect(phase, "split upgrade imports every module file",
+           settings["locksmith"] == {"enabled": True, "default_spawn_radius": 48}
+           and settings["sentinel"]["bans"]["max_days"] == 21 and settings["sentinel"]["bans"]["enabled"] is True
+           and settings["density"]["ores"] == {"minecraft:diamond_ore": 0.5, "minecraft:deepslate_diamond_ore": 0.5}
+           and settings["item-manager"] == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": False,
+                                            "items": {"minecraft:elytra": {"limit": 1}}}, str(settings))
+    expect(phase, "split upgrade leaves the module files untouched",
+           all(sha(server.path(p)) == h for p, h in originals.items() if p != "config/sphinx/sphinx.toml"))
+    server.cmd("ayd set minecraft:diamond_ore 2", r"Configuration saved")
+    server.cmd("im limit elytra 3", r"minecraft:elytra: limit 3")
+    server.cmd("sban Alex 22 too long", r"A ban can last at most 21 days")
+    server.cmd("sphinx reload", r"item-manager: ok")
+    server.clean_shutdown(phase, "split upgrade first start")
+    for restart in (1, 2):
+        server.start()
+        server.cmd("ayd list", r"deepslate_diamond_ore = 2\.0")
+        server.cmd("sphinx status", r"item rules: 1 \(rates 0, limits 1")
+        server.cmd("banlist players", r"Alex was banned")
+        server.clean_shutdown(phase, f"split upgrade restart {restart}")
+    settings = server.settings()
+    expect(phase, "edits survive restarts over stale module files", settings["density"]["ores"]["minecraft:diamond_ore"] == 2.0
+           and settings["item-manager"]["items"]["minecraft:elytra"]["limit"] == 3, str(settings))
+    expect(phase, "stale module files stay unchanged and no new ones appear",
+           all(sha(server.path(p)) == h for p, h in originals.items() if p != "config/sphinx/sphinx.toml")
+           and server.split_files() == ["density.toml", "item-manager.toml", "locksmith.toml", "sentinel.toml"], str(server.split_files()))
+    expect(phase, "the backup is written once", sorted(p.name for p in sphinx.glob("*.bak")) == ["sphinx.toml.switches.bak"])
+    expect(phase, "split upgrade keeps bans and links", {r[1] for r in db_rows(server, "bans")} == {"Alex"} and len(db_rows(server, "links")) == 1)
 
 
 def luckperms_libraries(server):
@@ -864,9 +1090,9 @@ def luckperms_libraries(server):
 
 def phase_luckperms():
     phase = "luckperms"
-    server = Server("luckperms", modules=dict(locksmith=True, sentinel=True, density=True), extra_mods=[CACHE / "LuckPerms-Fabric.jar"])
+    server = Server("luckperms", modules=dict(locksmith=True, sentinel=True, density=True, item_manager=True), extra_mods=[CACHE / "LuckPerms-Fabric.jar"])
     write_usercache(server, ["Owner", "Buyer"])
-    server.path("config/sphinx/sentinel.toml").write_text(sentinel_config())
+    server.set_table("sentinel", sentinel_settings())
     server.start(jvm=luckperms_libraries(server))
     owner = offline_uuid("Owner")
 
@@ -877,7 +1103,7 @@ def phase_luckperms():
     defaults = perms()
     expect(phase, "defaults without grants match vanilla levels", defaults == {
         "sphinx.admin": "false", "sphinx.locksmith.admin": "false", "sphinx.locksmith.sell": "true",
-        "sphinx.sentinel.ban": "false", "sphinx.density.edit": "false"}, str(defaults))
+        "sphinx.sentinel.ban": "false", "sphinx.density.edit": "false", "sphinx.itemmanager.edit": "false"}, str(defaults))
     server.cmd(f"lp user {owner} permission set sentinel.command.sban true", r"Set sentinel\.command\.sban to true")
     time.sleep(1)
     expect(phase, "old Sentinel grant allows /sban", perms()["sphinx.sentinel.ban"] == "true")
@@ -888,15 +1114,306 @@ def phase_luckperms():
     server.cmd(f"lp user {owner} permission set sentinel.command.sban false", r"Set sentinel\.command\.sban to false")
     time.sleep(1)
     expect(phase, "old Sentinel denial still denies", perms()["sphinx.sentinel.ban"] == "false")
-    for node in ("sphinx.locksmith.admin", "sphinx.density.edit", "sphinx.admin"):
+    for node in ("sphinx.locksmith.admin", "sphinx.density.edit", "sphinx.itemmanager.edit", "sphinx.admin"):
         server.cmd(f"lp user {owner} permission set {node} true", rf"Set {re.escape(node)} to true")
     time.sleep(1)
     granted = perms()
-    expect(phase, "new nodes grant access", all(granted[n] == "true" for n in ("sphinx.locksmith.admin", "sphinx.density.edit", "sphinx.admin")), str(granted))
+    expect(phase, "new nodes grant access", all(granted[n] == "true" for n in ("sphinx.locksmith.admin", "sphinx.density.edit", "sphinx.itemmanager.edit", "sphinx.admin")), str(granted))
+    server.cmd(f"lp user {owner} permission set sphinx.itemmanager.edit false", r"Set sphinx\.itemmanager\.edit to false")
+    time.sleep(1)
+    expect(phase, "an explicit denial removes /im access", perms()["sphinx.itemmanager.edit"] == "false")
     server.cmd(f"lp user {owner} permission set sphinx.locksmith.sell false", r"Set sphinx\.locksmith\.sell to false")
     time.sleep(1)
     expect(phase, "new node denies a default grant", perms()["sphinx.locksmith.sell"] == "false")
     server.clean_shutdown(phase, "with LuckPerms")
+
+
+def im_settings(server):
+    return server.settings()["item-manager"]
+
+
+def im_switches(server, bundles, shulkers):
+    """Rewrites the storage switches in sphinx.toml and reloads, keeping every rule."""
+    text = server.settings_file.read_text()
+    text = re.sub(r"count_bundle_contents = \w+", f"count_bundle_contents = {str(bundles).lower()}", text)
+    text = re.sub(r"count_shulker_contents = \w+", f"count_shulker_contents = {str(shulkers).lower()}", text)
+    server.settings_file.write_text(text)
+    server.cmd("sphinx reload", r"item-manager: ok")
+
+
+def perf_lines(output):
+    return {m.group(1): int(m.group(2)) for line in output for m in [re.search(r"PERF (\w+) ns_per_op=(\d+)", line)] if m}
+
+
+def load_p95(server, phase, label, during=None):
+    """Runs the test kit's 200-tick load and returns (work p95, tick p95) in microseconds."""
+    server.testkit(phase, "im-load")
+    if during:
+        during()
+    match = server.wait_for(r"PERF load work_p50_us=(\d+) work_p95_us=(\d+) tick_p95_us=(\d+)", 120)
+    server.wait_for(r"SPHINXTEST LOADDONE", 30)
+    work, tick = int(match.group(2)), int(match.group(3))
+    print(f"PERF [{phase}] {label}: work p95 {work} us, tick p95 {tick} us", flush=True)
+    return work, tick
+
+
+PERF = {}
+
+
+def phase_item_manager():
+    phase = "item-manager"
+
+    # IM-1. An upgraded sphinx.toml has no item-manager switch, so the module starts with its default.
+    server = Server("item-manager")
+    server.modules(locksmith=True, sentinel=False, density=False, legacy=True)
+    write_usercache(server, ["Owner", "Buyer", "Pat"])
+    server.start()
+    expect(phase, "an older three-module sphinx.toml enables Item Manager", re.search(r"Module item-manager is enabled", server.log))
+    settings = im_settings(server)
+    expect(phase, "the Item Manager table has both switches and no rules",
+           settings == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True}, str(settings))
+    server.cmd("im rates diamond 2", r"minecraft:diamond: rate 2\.0")
+    server.cmd("im limit minecraft:diamond 16", r"minecraft:diamond: limit 16")
+    server.cmd("im enchant diamond_sword false", r"minecraft:diamond_sword: enchanting blocked")
+    server.cmd("im limit diamond reset", r"minecraft:diamond: no limit")
+    server.cmd("im limit diamond reset", r"minecraft:diamond: no limit")
+    record(phase, "edits confirm the canonical ID and repeated reset is safe", True)
+    for command, error in (("im rates diamond -1", r"rate -1 cannot be negative"),
+                           ("im rates diamond NaN", r"rate NaN must be a finite number"),
+                           ("im rates diamond 101", r"rate 101 exceeds the maximum of 100"),
+                           ("im limit diamond 1.5", r'limit "1\.5" must be a whole number'),
+                           ("im limit diamond 2147483648", r"limit 2147483648 exceeds the maximum"),
+                           ("im limit diamond -3", r"limit -3 cannot be negative"),
+                           ("im enchant diamond yes", r'"yes" must be true or false'),
+                           ("im rates notanitem 2", r"unknown item: minecraft:notanitem")):
+        server.cmd(command, error)
+    record(phase, "invalid values are rejected with the offending value", True)
+    server.testkit(phase, "im-perms")
+    settings = im_settings(server)
+    expect(phase, "the file holds only the overrides", settings.get("items") == {
+        "minecraft:diamond": {"rate": 2.0}, "minecraft:diamond_sword": {"enchant": False}}, str(settings))
+    server.cmd("sphinx status", r"item rules: 2 \(rates 1, limits 0, enchanting blocked 1\)")
+
+    saved = server.settings_file.read_text()
+    server.set_table("item-manager", {"count_bundle_contents": True, "count_shulker_contents": True, "items": {"diamond": {"rate": -5}}})
+    broken = server.settings_file.read_text()
+    server.cmd("sphinx reload", r"item-manager: Item Manager · item-manager\.items\.diamond\.rate must be a number from 0 to 100\. Kept the previous settings\.")
+    server.status(*STATUS_ITEM_RULE)
+    server.cmd("sphinx status", r"item rules: 2 ")
+    record(phase, "a malformed reload keeps the last valid settings and reports the setting", True)
+    server.cmd("im rates diamond 3", r"the Item Manager settings in config/sphinx/sphinx\.toml changed since they were applied; run /sphinx reload first, kept the previous settings")
+    expect(phase, "an edit never overwrites a file changed on disk", server.settings_file.read_text() == broken)
+    server.settings_file.write_text(saved)
+    server.cmd("sphinx reload", r"item-manager: ok")
+    server.clean_shutdown(phase, "rules edited")
+
+    server.start()
+    server.cmd("sphinx status", r"item rules: 2 \(rates 1, limits 0, enchanting blocked 1\)")
+    record(phase, "rules survive a restart", True)
+
+    # IM-1 performance: edits and reloads while a player works a chest.
+    def edits():
+        for i in range(20):
+            server.send(f"im rates cobblestone {1 + i / 10}")
+            server.send("sphinx reload")
+    PERF["edits during load"] = load_p95(server, phase, "edits and reloads during load", during=edits)
+    server.cmd("im rates cobblestone 1", r"minecraft:cobblestone: rate 1\.0")
+
+    # IM-2. Loot from every source at four rates.
+    for rate in ("0", "0.5", "1", "2"):
+        server.cmd(f"im rates diamond {rate}", r"minecraft:diamond: rate")
+        server.cmd(f"im rates chicken {rate}", r"minecraft:chicken: rate")
+        server.cmd("im rates shulker_box 2", r"minecraft:shulker_box: rate 2\.0")
+        server.testkit(phase, "im-loot", timeout=300)
+    server.cmd("im rates diamond 1", r"minecraft:diamond: rate 1\.0")
+    server.cmd("im rates chicken 1", r"minecraft:chicken: rate 1\.0")
+    server.cmd("im rates shulker_box 1", r"minecraft:shulker_box: rate 1\.0")
+
+    # IM-3. Caps on diamonds, planks, logs and water buckets, at plank and diamond rates 0 and 2.
+    for item, cap in (("diamond", 16), ("oak_planks", 16), ("oak_log", 16), ("water_bucket", 0)):
+        server.cmd(f"im limit {item} {cap}", rf"minecraft:{item}: limit {cap}")
+    for rate in ("0", "2"):
+        server.cmd(f"im rates oak_planks {rate}", r"minecraft:oak_planks: rate")
+        server.cmd(f"im rates diamond {rate}", r"minecraft:diamond: rate")
+        server.testkit(phase, "im-limits")
+    server.cmd("im rates oak_planks 1", r"rate 1\.0")
+    server.cmd("im rates diamond 1", r"rate 1\.0")
+    server.testkit(phase, "im-shop")
+    server.cmd("im limit oak_log 0", r"minecraft:oak_log: limit 0")
+    server.testkit(phase, "im-shop")
+    for bundles, shulkers in ((True, True), (False, True), (True, False), (False, False)):
+        im_switches(server, bundles, shulkers)
+        server.testkit(phase, "im-storage")
+    im_switches(server, True, True)
+    server.cmd("im limit diamond reset", r"minecraft:diamond: no limit")
+    server.testkit(phase, "im-collect")
+    guarded = (("gold_ingot", 66), ("glass_bottle", 0), ("emerald", 0), ("bucket", 0), ("enchanted_book", 0), ("writable_book", 0), ("book", 0))
+    for item, cap in guarded:
+        server.cmd(f"im limit {item} {cap}", rf"minecraft:{item}: limit {cap}")
+    server.testkit(phase, "im-guard")
+    for item, _ in guarded:
+        server.cmd(f"im limit {item} reset", rf"minecraft:{item}: no limit")
+
+    # IM-4. Enchanting at both stations, then Locksmith's anvil shop creation.
+    server.cmd("im enchant diamond_sword false", r"enchanting blocked")
+    server.testkit(phase, "im-enchant")
+    server.testkit(phase, "create")
+    record(phase, "Locksmith anvil shop creation still works", True)
+
+    # Performance probes with rules in place.
+    server.cmd("im limit diamond 16", r"limit 16")
+    PERF["rules"] = perf_lines(server.testkit(phase, "im-perf", timeout=600))
+    PERF["load with rules"] = load_p95(server, phase, "load with rules")
+    server.clean_shutdown(phase, "all units")
+
+    # The same probes with no rules, and with the module switched off as the vanilla baseline.
+    server.set_table("item-manager", {"count_bundle_contents": True, "count_shulker_contents": True})
+    server.start()
+    PERF["no rules"] = perf_lines(server.testkit(phase, "im-perf", timeout=600))
+    PERF["load no rules"] = load_p95(server, phase, "load no rules")
+    server.clean_shutdown(phase, "no rules")
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False)
+    server.start()
+    server.cmd("sphinx modules", r"item-manager: disabled")
+    server.cmd("im rates diamond 2", r"Unknown or incomplete command|Incorrect argument")
+    record(phase, "a disabled Item Manager registers no /im", True)
+    PERF["off"] = perf_lines(server.testkit(phase, "im-perf", timeout=600))
+    PERF["load off"] = load_p95(server, phase, "load module off")
+    server.clean_shutdown(phase, "module off")
+    expect(phase, "the settings are kept while switched off", im_settings(server) ==
+           {"enabled": False, "count_bundle_contents": True, "count_shulker_contents": True}, str(im_settings(server)))
+
+    # An invalid file at startup fails only this module and is left as it was.
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=True)
+    server.set_table("item-manager", {"items": {"diamond": {"limit": 1.5}}})
+    invalid = server.settings_file.read_text()
+    server.start()
+    server.cmd("sphinx modules", r"item-manager: failed")
+    server.cmd("sphinx modules", r"locksmith: enabled")
+    server.cmd("im rates diamond 2", r"Unknown or incomplete command|Incorrect argument")
+    server.clean_shutdown(phase, "invalid file at startup")
+    expect(phase, "an invalid file at startup is preserved", server.settings_file.read_text() == invalid)
+    (WORK / "item-manager-perf.json").write_text(json.dumps(PERF, indent=2))
+
+
+def phase_status():
+    """CFG-3: /sphinx status checks the file as it is now, without applying it."""
+    phase = "status"
+    secret = "fake-secret-status-check"
+    server = Server("status", modules=dict(locksmith=True, sentinel=True, density=False, item_manager=True))
+    write_sentinel_fixture(server)
+    server.set_table("sentinel", sentinel_settings())
+    server.start()
+    server.status(STATUS_CLEAN, r"spawn radius: 100")
+    record(phase, "a valid file reports no problems", True)
+
+    # An invalid radius is reported before any reload and changes nothing.
+    valid = server.settings_file.read_text()
+    server.set_table("locksmith", {"default_spawn_radius": -5})
+    unapplied = server.settings_file.read_text()
+    line = next(i + 1 for i, text in enumerate(unapplied.splitlines()) if text.startswith("default_spawn_radius"))
+    radius = (rf"config/sphinx/sphinx\.toml · line {line}, column 24$",
+              r"Locksmith · locksmith\.default_spawn_radius must be a whole number of at least 0\.$")
+    server.status(*radius, r"A reload would keep the current Locksmith settings\.", r"spawn radius: 100")
+    expect(phase, "status before reload names the setting and leaves the file alone", server.settings_file.read_text() == unapplied)
+
+    # A reload with a valid item change in the same file applies the item change only.
+    settings = server.settings()
+    settings["item-manager"]["items"] = {"minecraft:diamond": {"rate": 2.0}}
+    server.write_settings(settings)
+    server.send("sphinx reload")
+    server.wait_for(r"locksmith: Locksmith · locksmith\.default_spawn_radius must be a whole number of at least 0\. Kept the previous settings\.")
+    server.wait_for(r"item-manager: ok")
+    server.status(*radius, r"Last reload failed for Locksmith\. Previous settings remain active\.",
+                  r"spawn radius: 100", r"item rules: 1 \(rates 1")
+    record(phase, "a reload applies the valid item change while Locksmith keeps its radius", True)
+
+    server.set_table("locksmith", {"default_spawn_radius": 64})
+    server.status(r"Last reload failed for Locksmith\.", r"The Locksmith settings are valid now\. Run /sphinx reload to apply them\.",
+                  r"spawn radius: 100")
+    record(phase, "a fixed file keeps the failed reload visible until it applies", True)
+    server.cmd("sphinx reload", r"locksmith: ok")
+    lines = server.status(STATUS_CLEAN, r"spawn radius: 64")
+    expect(phase, "a successful reload clears the error", not any("Last reload failed" in l for l in lines), "".join(lines))
+    valid = server.settings_file.read_text()
+
+    # Broken TOML holding a fake secret: status, reload, fix, reload.
+    server.settings_file.write_text(valid.replace('token = "sphinx-smoke-test-token"', f'token = "{secret}\nguild_id = = 1'))
+    server.status(r"config/sphinx/sphinx\.toml · line \d+, column \d+$", r"Invalid TOML\. A reload would apply no settings\.")
+    server.send("sphinx reload")
+    server.wait_for(r"No settings were applied\.")
+    server.status(r"Invalid TOML\. No settings were applied\.", r"spawn radius: 64")
+    server.settings_file.write_text(valid)
+    server.status(r"Invalid TOML\. No settings were applied\.", r"The file is valid now\. Run /sphinx reload to apply it\.")
+    server.cmd("sphinx reload", r"sphinx\.toml: ok")
+    server.status(STATUS_CLEAN)
+    record(phase, "broken TOML is reported, kept out, and cleared after a fixed reload", True)
+
+    # A Sentinel validation error, reloaded through /sentinel reload.
+    server.set_table("sentinel", sentinel_settings(guild=secret))
+    server.status(r"Sentinel · sentinel\.discord\.guild_id must be empty or a Discord ID of 17 to 20 digits\.$",
+                  r"A reload would keep the current Sentinel settings\.")
+    server.cmd("sentinel reload", r"Kept the previous settings\.")
+    server.status(r"Sentinel · sentinel\.discord\.guild_id", r"Last reload failed for Sentinel\. Previous settings remain active\.")
+    server.set_table("sentinel", sentinel_settings())
+    server.cmd("sentinel reload", r"Sentinel reloaded")
+    server.status(STATUS_CLEAN)
+    record(phase, "a Sentinel validation error is reported until a reload applies", True)
+
+    # A missing file.
+    moved = server.settings_file.with_name("sphinx.toml.away")
+    server.settings_file.rename(moved)
+    server.status(r"config/sphinx/sphinx\.toml$", r"Could not read the file: the file does not exist\. A reload would apply no settings\.")
+    server.send("sphinx reload")
+    server.wait_for(r"No settings were applied\.")
+    server.status(r"Could not read the file: the file does not exist\. No settings were applied\.", r"spawn radius: 64")
+    expect(phase, "status and reload never create the missing file", not server.settings_file.exists())
+    moved.rename(server.settings_file)
+    server.cmd("sphinx reload", r"sphinx\.toml: ok")
+    server.status(STATUS_CLEAN)
+    record(phase, "a missing file is reported and recovers after a reload", True)
+
+    # Switches wait for a restart and are not errors.
+    server.modules(locksmith=False, sentinel=True, density=False, item_manager=True)
+    server.status(STATUS_CLEAN, r"locksmith: enabled \(disabled after restart\)")
+    record(phase, "a switch change is a pending restart, not an error", True)
+    server.modules(locksmith=True, sentinel=True, density=False, item_manager=True)
+    expect(phase, "no secret or rejected value reaches the log", secret not in server.log)
+    server.clean_shutdown(phase, "status checks")
+
+
+def settings_io(server, start):
+    """settings-io trace lines logged since line {start}, as (operation, file, thread)."""
+    return [m.groups() for line in server.lines[start:] for m in [re.search(r"settings-io (\w+) (\S+) thread=(.*)$", line.rstrip())] if m]
+
+
+def trace_settings_io(server, phase):
+    """Counts settings reads and replacements per operation, on a server started with -Dsphinx.trace-settings-io=true."""
+    results = {}
+
+    def traced(label, command, pattern):
+        start = len(server.lines)
+        server.cmd(command, pattern)
+        time.sleep(1)
+        results[label] = settings_io(server, start)
+
+    traced("reload", "sphinx reload", r"item-manager: ok")
+    traced("ayd set", "ayd set minecraft:coal_ore 2", r"Configuration saved")
+    traced("im limit", "im limit elytra 1", r"minecraft:elytra: limit 1")
+    traced("sentinel ids", "sphinxtest sentinel-ids", r"SPHINXTEST DONE sentinel-ids failures=0")
+    traced("status", "sphinx status", r"database: open")
+    PERF["settings io"] = {label: [list(e) for e in events] for label, events in results.items()}
+    (WORK / "settings-io.json").write_text(json.dumps(PERF["settings io"], indent=2))
+    reads = lambda events: [e for e in events if e[0] == "read" and e[1] == "sphinx.toml"]
+    replaces = lambda events: [e for e in events if e[0] == "replace"]
+    expect(phase, "a steady-state reload reads sphinx.toml once and writes nothing",
+           len(reads(results["reload"])) == 1 and all(e[0] == "read" for e in results["reload"]), str(results["reload"]))
+    for label in ("ayd set", "im limit", "sentinel ids"):
+        edits = 2 if label == "sentinel ids" else 1
+        expect(phase, f"{label}: one replacement per successful edit", len(replaces(results[label])) == edits, str(results[label]))
+    status = results["status"]
+    expect(phase, f"status with {len(RELEASE_RULES) + 1} item rules reads sphinx.toml once, writes nothing, and never reads on the server thread",
+           len(status) == 1 and status[0][:2] == ("read", "sphinx.toml") and status[0][2] != "Server thread", str(status))
 
 
 def make_stub_mod(mod_id, name):
@@ -908,13 +1425,23 @@ def make_stub_mod(mod_id, name):
     return path
 
 
+# A populated rules table for the status trace, on items no scenario uses.
+RELEASE_RULES = {f"minecraft:{item}": {"limit": 8 + i} for i, item in enumerate(
+    [f"{name}_pottery_sherd" for name in ("angler", "archer", "arms_up", "blade", "brewer", "burn", "danger", "explorer",
+                                          "friend", "heart", "heartbreak", "howl", "miner", "mourner", "plenty", "prize",
+                                          "sheaf", "shelter", "skull", "snort")]
+    + [f"music_disc_{name}" for name in ("13", "cat", "blocks", "chirp", "far", "mall", "mellohi", "stal", "strad", "ward")])}
+
+
 def phase_release():
     phase = "release"
-    server = Server("release", modules=dict(locksmith=True, sentinel=True, density=True))
+    server = Server("release", modules=dict(locksmith=True, sentinel=True, density=True, item_manager=True))
     write_sentinel_fixture(server)
-    server.path("config/sphinx/sentinel.toml").write_text(sentinel_config())
-    server.path("config/sphinx/density.toml").write_text('[ores]\n"minecraft:diamond_ore" = 0.5\n"minecraft:deepslate_diamond_ore" = 0.5\n')
-    server.start()
+    server.set_table("sentinel", sentinel_settings())
+    server.set_table("density", {"ores": {"minecraft:diamond_ore": 0.5, "minecraft:deepslate_diamond_ore": 0.5}})
+    server.set_table("item-manager", {"count_bundle_contents": True, "count_shulker_contents": True, "items": RELEASE_RULES})
+    server.start(jvm=["-Dsphinx.trace-settings-io=true"])
+    trace_settings_io(server, phase)
     for module in ("locksmith", "sentinel", "density"):
         server.cmd("sphinx modules", rf"{module}: enabled")
     record(phase, "all modules enabled together", True)
@@ -933,7 +1460,7 @@ def phase_release():
         raise
     server.clean_shutdown(phase, "all modules together")
 
-    vanilla = Server("release-vanilla", modules=dict(locksmith=False, sentinel=False, density=False), testkit=False)
+    vanilla = Server("release-vanilla", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False), testkit=False)
     write_usercache(vanilla, ["VanillaBot"])
     vanilla.start()
     vanilla.cmd("whitelist add VanillaBot", r"Added VanillaBot to the whitelist")
@@ -942,9 +1469,20 @@ def phase_release():
     record(phase, "vanilla client joins with every module off", True)
     vanilla.clean_shutdown(phase, "all modules off")
 
-    lp = Server("release-luckperms", modules=dict(locksmith=True, sentinel=True, density=True), testkit=False,
+    alone = Server("release-item-manager", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=True), testkit=False)
+    write_usercache(alone, ["VanillaBot"])
+    alone.start()
+    alone.cmd("sphinx modules", r"item-manager: enabled")
+    alone.cmd("im limit diamond 16", r"minecraft:diamond: limit 16")
+    alone.cmd("whitelist add VanillaBot", r"Added VanillaBot to the whitelist")
+    vanilla_join(alone.port, "VanillaBot")
+    alone.wait_for(r"VanillaBot joined the game", 30)
+    record(phase, "vanilla client joins with Item Manager alone", True)
+    alone.clean_shutdown(phase, "Item Manager alone")
+
+    lp = Server("release-luckperms", modules=dict(locksmith=True, sentinel=True, density=True, item_manager=True), testkit=False,
                 extra_mods=[CACHE / "LuckPerms-Fabric.jar"])
-    lp.path("config/sphinx/sentinel.toml").write_text(sentinel_config())
+    lp.set_table("sentinel", sentinel_settings())
     write_usercache(lp, ["VanillaBot"])
     lp.start(jvm=luckperms_libraries(lp))
     lp.cmd("whitelist add VanillaBot", r"Added VanillaBot to the whitelist")
@@ -969,7 +1507,8 @@ def phase_release():
 
 
 PHASES = {"core": phase_core, "density": phase_density, "locksmith": phase_locksmith, "sentinel": phase_sentinel,
-          "upgrade": phase_upgrade, "luckperms": phase_luckperms, "release": phase_release}
+          "upgrade": phase_upgrade, "luckperms": phase_luckperms, "item-manager": phase_item_manager, "status": phase_status,
+          "release": phase_release}
 
 
 def main():

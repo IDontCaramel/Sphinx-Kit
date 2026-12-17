@@ -1,38 +1,34 @@
 package net.caramel.sphinx.modules.sentinel.config;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonMappingException;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.PropertyNamingStrategies;
+import com.fasterxml.jackson.databind.exc.MismatchedInputException;
+import com.fasterxml.jackson.databind.exc.UnrecognizedPropertyException;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.dataformat.toml.TomlMapper;
+import net.caramel.sphinx.core.SettingsException;
+import net.caramel.sphinx.core.SettingsFormat;
+import net.caramel.sphinx.core.SettingsTable;
+import net.caramel.sphinx.core.TomlFiles;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
-/** Settings read from config/sphinx/sentinel.toml. Fields are filled by Jackson. */
+/** Sentinel's settings from its tables in config/sphinx/sphinx.toml. Fields are filled by Jackson. */
 public final class SentinelConfig {
 	public Discord discord = new Discord();
 	public Whitelist whitelist = new Whitelist();
 	public Bans bans = new Bans();
 	public Permissions permissions = new Permissions();
 	public Features features = new Features();
-
-	/** Appended to a config imported from standalone Sentinel, which had no such section. */
-	public static final String FEATURES_SECTION = """
-			[features]
-			# Turn parts of Sentinel off without removing their settings. Run /sentinel reload after changing.
-			# discord: the Discord connection. Whitelisting from Discord and ban posts and roles need it.
-			discord = true
-			# whitelist: whitelisting from messages in the whitelist channel.
-			whitelist = true
-			# bans: /sban and lifting expired or pardoned bans.
-			bans = true
-			""";
 
 	public static final class Features {
 		public boolean discord = true;
@@ -82,57 +78,156 @@ public final class SentinelConfig {
 			.enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
 			.build();
 
-	/** Reads the config, writing the commented default file first if there is none. */
-	public static SentinelConfig load(Path file) throws IOException {
-		if (Files.notExists(file)) {
-			Files.createDirectories(file.getParent());
-			try (InputStream in = SentinelConfig.class.getResourceAsStream("/sentinel-default.toml")) {
-				if (in == null) throw new IOException("sentinel-default.toml missing from the mod jar");
-				Files.copy(in, file);
-			}
+	/** The three switches, written as {@code enabled} in their own tables in sphinx.toml and as [features] before. */
+	private static final List<String> FEATURES = List.of("discord", "whitelist", "bans");
+
+	/**
+	 * Sentinel's tables in sphinx.toml. The feature switches are {@code enabled} keys in {@code [sentinel.discord]},
+	 * {@code [sentinel.whitelist]} and {@code [sentinel.bans]}; every other table keeps Sentinel's keys.
+	 */
+	public static final SettingsFormat<SentinelConfig> FORMAT = new SettingsFormat<>(SentinelConfig::fromSection, SentinelConfig::write,
+			List.of(new SettingsFormat.LegacySource<>("sphinx/sentinel.toml", table -> bind(table.raw(), List.of(), false)),
+					new SettingsFormat.LegacySource<>("sentinel.toml", table -> bind(table.raw(), List.of(), false))));
+
+	private static SentinelConfig fromSection(SettingsTable table) throws SettingsException {
+		table.allowOnly(Set.of("discord", "whitelist", "bans", "permissions"));
+		ObjectNode legacy = ((ObjectNode) table.raw()).deepCopy();
+		ObjectNode features = legacy.putObject("features");
+		for (String feature : FEATURES) {
+			SettingsTable sub = table.table(feature);
+			if (!sub.has("enabled")) continue;
+			features.put(feature, sub.bool("enabled", true));
+			((ObjectNode) legacy.get(feature)).remove("enabled");
 		}
-		SentinelConfig config = MAPPER.readValue(file.toFile(), SentinelConfig.class);
-		String envToken = System.getenv("SENTINEL_TOKEN");
-		if (envToken != null && !envToken.isBlank()) config.discord.token = envToken.strip();
+		return bind(legacy, table.path(), true);
+	}
+
+	/** Binds Sentinel's settings and validates them. In the combined layout, a features.* path is reported as *.enabled. */
+	private static SentinelConfig bind(JsonNode node, List<String> base, boolean combined) throws SettingsException {
+		SentinelConfig config;
+		try {
+			config = MAPPER.treeToValue(node, SentinelConfig.class);
+		} catch (JsonMappingException e) {
+			List<String> path = new ArrayList<>(base);
+			for (JsonMappingException.Reference reference : e.getPath()) {
+				if (reference.getFieldName() != null) path.add(reference.getFieldName());
+			}
+			if (combined && path.size() == base.size() + 2 && path.get(base.size()).equals("features")) {
+				path = new ArrayList<>(base);
+				path.add(e.getPath().getLast().getFieldName());
+				path.add("enabled");
+			}
+			throw new SettingsException(path, e instanceof UnrecognizedPropertyException ? "is not a known setting" : expected(e));
+		} catch (JsonProcessingException e) {
+			throw new SettingsException(base, "has a value of the wrong type or size");
+		}
+		List<SettingsException.Issue> problems = config.validate().stream()
+				.map(issue -> new SettingsException.Issue(prefixed(base, issue.path()), issue.message())).toList();
+		if (!problems.isEmpty()) throw new SettingsException(problems);
 		return config;
 	}
 
-	/**
-	 * Writes one ID into the config file, keeping its comments and layout.
-	 * The caller reloads the config afterwards.
-	 */
-	public static void writeId(Path file, IdSetting setting, String value) throws IOException {
-		String text = Files.readString(file);
-		Files.writeString(file, ConfigEditor.set(text, setting.section, setting.key, value));
+	private static String expected(JsonMappingException e) {
+		Class<?> type = e instanceof MismatchedInputException mismatch ? mismatch.getTargetType() : null;
+		if (type == String.class) return "must be text in quotes";
+		if (type == int.class || type == Integer.class) return "must be a whole number";
+		if (type == boolean.class || type == Boolean.class) return "must be true or false";
+		if (type != null && List.class.isAssignableFrom(type)) return "must be a list of IDs in quotes";
+		if (type != null && type.getEnclosingClass() == SentinelConfig.class) return "must be a table";
+		return "has a value of the wrong type or size";
+	}
+
+	private static List<String> prefixed(List<String> base, List<String> path) {
+		List<String> full = new ArrayList<>(base);
+		full.addAll(path);
+		return full;
+	}
+
+	/** Writes every setting, so an operator sees them all, message templates included. */
+	private static void write(SentinelConfig config, TomlFiles.Table table) {
+		table.table("discord")
+				.put("enabled", config.features.discord)
+				.put("token", config.discord.token)
+				.put("guild_id", config.discord.guildId);
+		table.table("whitelist")
+				.put("enabled", config.features.whitelist)
+				.put("channel_id", config.whitelist.channelId)
+				.put("add_role_id", config.whitelist.addRoleId)
+				.put("remove_role_id", config.whitelist.removeRoleId)
+				.put("success_emoji", config.whitelist.successEmoji)
+				.put("not_found_message", config.whitelist.notFoundMessage)
+				.put("already_linked_message", config.whitelist.alreadyLinkedMessage)
+				.put("account_taken_message", config.whitelist.accountTakenMessage)
+				.put("error_message", config.whitelist.errorMessage);
+		table.table("bans")
+				.put("enabled", config.features.bans)
+				.put("log_channel_id", config.bans.logChannelId)
+				.put("banned_role_id", config.bans.bannedRoleId)
+				.put("max_days", config.bans.maxDays)
+				.put("expiry_check_interval", config.bans.expiryCheckInterval)
+				.put("date_format", config.bans.dateFormat)
+				.put("timezone", config.bans.timezone)
+				.put("log_message", config.bans.logMessage)
+				.put("kick_message", config.bans.kickMessage);
+		table.table("permissions")
+				.put("sban_level", config.permissions.sbanLevel)
+				.put("reload_level", config.permissions.reloadLevel)
+				.put("discord_admin_role_ids", List.copyOf(config.permissions.discordAdminRoleIds));
 	}
 
 	/**
-	 * Settings that can't be used as they are. Empty when the config can be applied.
-	 * An empty token or guild ID is not an error: it only turns Discord off.
+	 * A copy that uses the {@code SENTINEL_TOKEN} environment variable as the bot token when it is set.
+	 * Only the running module holds the copy, so the token is never written to a file.
 	 */
-	public List<String> validate() {
-		List<String> problems = new ArrayList<>();
-		checkId(problems, "discord.guild_id", discord.guildId, false);
-		checkId(problems, "whitelist.channel_id", whitelist.channelId, false);
-		checkId(problems, "whitelist.add_role_id", whitelist.addRoleId, false);
-		checkId(problems, "whitelist.remove_role_id", whitelist.removeRoleId, false);
-		checkId(problems, "bans.log_channel_id", bans.logChannelId, false);
-		checkId(problems, "bans.banned_role_id", bans.bannedRoleId, false);
-		for (String id : permissions.discordAdminRoleIds) {
-			checkId(problems, "permissions.discord_admin_role_ids", id, true);
+	public SentinelConfig withEnvironmentToken() {
+		String envToken = System.getenv("SENTINEL_TOKEN");
+		if (envToken == null || envToken.isBlank()) return this;
+		SentinelConfig copy = MAPPER.convertValue(this, SentinelConfig.class);
+		copy.discord.token = envToken.strip();
+		return copy;
+	}
+
+	/**
+	 * Settings that can't be used as they are, by setting path. Empty when the config can be applied.
+	 * Messages never repeat the value. An empty token or guild ID is not an error: it only turns Discord off.
+	 */
+	public List<SettingsException.Issue> validate() {
+		List<SettingsException.Issue> problems = new ArrayList<>();
+		checkId(problems, List.of("discord", "guild_id"), discord.guildId);
+		checkId(problems, List.of("whitelist", "channel_id"), whitelist.channelId);
+		checkId(problems, List.of("whitelist", "add_role_id"), whitelist.addRoleId);
+		checkId(problems, List.of("whitelist", "remove_role_id"), whitelist.removeRoleId);
+		checkId(problems, List.of("bans", "log_channel_id"), bans.logChannelId);
+		checkId(problems, List.of("bans", "banned_role_id"), bans.bannedRoleId);
+		if (permissions.discordAdminRoleIds.stream().anyMatch(id -> id == null || !id.matches("\\d{17,20}"))) {
+			problems.add(new SettingsException.Issue(List.of("permissions", "discord_admin_role_ids"),
+					"must list only Discord role IDs of 17 to 20 digits"));
 		}
-		if (bans.maxDays < 1) problems.add("bans.max_days must be at least 1");
+		if (bans.maxDays < 1) problems.add(new SettingsException.Issue(List.of("bans", "max_days"), "must be at least 1"));
 		if (bans.expiryCheckInterval < MIN_CHECK_INTERVAL || bans.expiryCheckInterval > MAX_CHECK_INTERVAL) {
-			problems.add("bans.expiry_check_interval must be between " + MIN_CHECK_INTERVAL + " and "
-					+ MAX_CHECK_INTERVAL + " seconds");
+			problems.add(new SettingsException.Issue(List.of("bans", "expiry_check_interval"),
+					"must be between " + MIN_CHECK_INTERVAL + " and " + MAX_CHECK_INTERVAL + " seconds"));
 		}
+		boolean zoneValid = true;
 		try {
-			dateFormatter().format(Instant.now());
+			zone();
 		} catch (RuntimeException e) {
-			problems.add("bans.date_format or bans.timezone is invalid: " + e.getMessage());
+			zoneValid = false;
+			problems.add(new SettingsException.Issue(List.of("bans", "timezone"), "must be empty or a time zone such as UTC or Europe/Amsterdam"));
 		}
-		if (permissions.sbanLevel < 0 || permissions.sbanLevel > 4) problems.add("permissions.sban_level must be 0-4");
-		if (permissions.reloadLevel < 0 || permissions.reloadLevel > 4) problems.add("permissions.reload_level must be 0-4");
+		if (zoneValid) {
+			try {
+				dateFormatter().format(Instant.now());
+			} catch (RuntimeException e) {
+				problems.add(new SettingsException.Issue(List.of("bans", "date_format"), "is not a usable date pattern"));
+			}
+		}
+		if (permissions.sbanLevel < 0 || permissions.sbanLevel > 4) {
+			problems.add(new SettingsException.Issue(List.of("permissions", "sban_level"), "must be from 0 to 4"));
+		}
+		if (permissions.reloadLevel < 0 || permissions.reloadLevel > 4) {
+			problems.add(new SettingsException.Issue(List.of("permissions", "reload_level"), "must be from 0 to 4"));
+		}
 		return problems;
 	}
 
@@ -144,11 +239,9 @@ public final class SentinelConfig {
 		return DateTimeFormatter.ofPattern(bans.dateFormat).withZone(zone());
 	}
 
-	private static void checkId(List<String> problems, String key, String value, boolean required) {
-		if (value.isBlank()) {
-			if (required) problems.add(key + " is empty");
-		} else if (!value.matches("\\d{17,20}")) {
-			problems.add(key + " is not a valid Discord ID: " + value);
+	private static void checkId(List<SettingsException.Issue> problems, List<String> path, String value) {
+		if (!value.isBlank() && !value.matches("\\d{17,20}")) {
+			problems.add(new SettingsException.Issue(path, "must be empty or a Discord ID of 17 to 20 digits"));
 		}
 	}
 }

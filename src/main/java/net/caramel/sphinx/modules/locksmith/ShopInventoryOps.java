@@ -4,11 +4,39 @@ import net.minecraft.world.Container;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
+import java.util.OptionalInt;
+
 final class ShopInventoryOps {
+	/** Where the bought items go when a possession limit applies to them. */
+	interface Delivery {
+		Delivery UNLIMITED = new Delivery() {
+			@Override
+			public OptionalInt allowance(ItemStack sold) {
+				return OptionalInt.empty();
+			}
+
+			@Override
+			public void overflow(ItemStack excess) {
+				throw new IllegalStateException("no overflow without a limit");
+			}
+		};
+
+		/** How many of {@code sold} the buyer may receive now, or empty when no limit governs it. */
+		OptionalInt allowance(ItemStack sold);
+
+		/** Receives the bought items that do not fit, to drop at the buyer's feet. */
+		void overflow(ItemStack excess);
+	}
+
 	private ShopInventoryOps() {
 	}
 
-	static boolean purchaseSlot(Container buyerInventory, Container chestInventory, ShopRecord record, int chestSlot) {
+	/**
+	 * Swaps the payment for the stock in one step. Without a limit on the stock, a full inventory refuses
+	 * the purchase. With one, the purchase goes ahead and whatever exceeds the limit or the free space
+	 * after payment is handed to {@link Delivery#overflow}.
+	 */
+	static boolean purchaseSlot(Container buyerInventory, Container chestInventory, ShopRecord record, int chestSlot, Delivery delivery) {
 		if (chestSlot < 0 || chestSlot >= chestInventory.getContainerSize()) {
 			return false;
 		}
@@ -23,13 +51,21 @@ final class ShopInventoryOps {
 			return false;
 		}
 
-		if (!canInsert(buyerInventory, soldStack.copy())) {
+		boolean limited = delivery.allowance(soldStack).isPresent();
+		if (!limited && !canInsert(buyerInventory, soldStack.copy())) {
 			return false;
 		}
 
 		removeItem(buyerInventory, record.priceItem(), record.priceAmount());
 		chestInventory.setItem(chestSlot, priceStack);
-		insertItem(buyerInventory, soldStack);
+		if (limited) {
+			ItemStack delivered = soldStack.split(Math.max(0, delivery.allowance(soldStack).orElse(soldStack.getCount())));
+			insertItem(buyerInventory, delivered);
+			soldStack.grow(delivered.getCount());
+			if (!soldStack.isEmpty()) delivery.overflow(soldStack);
+		} else {
+			insertItem(buyerInventory, soldStack);
+		}
 		chestInventory.setChanged();
 		buyerInventory.setChanged();
 		return true;

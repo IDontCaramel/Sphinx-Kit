@@ -8,6 +8,7 @@ out/
 logs/
 
 # Local AI instructions, prompts, and assistant settings.
+/ARCHITECTURE.md
 [Aa][Gg][Ee][Nn][Tt][Ss].md
 [Aa][Gg][Ee][Nn][Tt][Ss].local.md
 [Cc][Ll][Aa][Uu][Dd][Ee].md
@@ -18,6 +19,10 @@ SKILL.md
 *.instructions.md
 copilot-instructions.md
 /docs/build-prompt.md
+/docs/item-manager-plan.md
+/docs/item-manager-prompt.md
+/docs/unified-config-plan.md
+/docs/unified-config-prompt.md
 .claude/
 .codex/
 .gemini/

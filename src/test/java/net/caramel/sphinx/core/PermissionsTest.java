@@ -64,5 +64,15 @@ class PermissionsTest {
 		assertEquals("sphinx.locksmith.sell", Permissions.LOCKSMITH_SELL.nodeName());
 		assertEquals("sphinx.sentinel.ban", Permissions.SENTINEL_BAN.nodeName());
 		assertEquals("sphinx.density.edit", Permissions.DENSITY_EDIT.nodeName());
+		assertEquals("sphinx.itemmanager.edit", Permissions.ITEMMANAGER_EDIT.nodeName());
+	}
+
+	@Test
+	void itemManagerEditFollowsDensity() {
+		Identifier node = Identifier.fromNamespaceAndPath("sphinx", "itemmanager.edit");
+		assertTrue(Permissions.ITEMMANAGER_EDIT.check(new Player(2, Map.of())));
+		assertFalse(Permissions.ITEMMANAGER_EDIT.check(new Player(1, Map.of())));
+		assertTrue(Permissions.ITEMMANAGER_EDIT.check(new Player(0, Map.of(node, true))));
+		assertFalse(Permissions.ITEMMANAGER_EDIT.check(new Player(4, Map.of(node, false))));
 	}
 }

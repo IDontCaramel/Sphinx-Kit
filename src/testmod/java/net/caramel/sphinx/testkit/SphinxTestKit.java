@@ -5,6 +5,8 @@ import net.minecraft.commands.arguments.StringArgument;
 import net.caramel.sphinx.core.Permissions;
 import net.caramel.sphinx.modules.locksmith.BuyScreenHandler;
 import net.caramel.sphinx.modules.locksmith.ShopStorage;
+import net.caramel.sphinx.modules.sentinel.SentinelModule;
+import net.caramel.sphinx.modules.sentinel.config.IdSetting;
 import net.fabricmc.api.ModInitializer;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
@@ -61,6 +63,7 @@ public final class SphinxTestKit implements ModInitializer {
 			List<Runnable> due = new ArrayList<>(PENDING);
 			PENDING.clear();
 			due.forEach(Runnable::run);
+			ItemManagerScenarios.tick();
 		});
 		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
 				literal("sphinxtest").then(argument("scenario", StringArgument.word()).executes(context -> {
@@ -117,6 +120,7 @@ public final class SphinxTestKit implements ModInitializer {
 						"owner got " + ownerMenu);
 				owner.closeContainer();
 			}
+			case "sentinel-ids" -> sentinelIds(checks);
 			case "perms" -> {
 				// A fake player never logs in, so permission mods have nothing attached to it. The offline-player
 				// context is how Fabric asks them about a player who is not online.
@@ -141,7 +145,9 @@ public final class SphinxTestKit implements ModInitializer {
 				checks.check("legacy prepared chest keeps owner and price", record.isPresent() && record.get().isOwner(owner.getUUID())
 						&& record.get().priceItem() == Items.EMERALD && record.get().priceAmount() == 7, "record " + record);
 			}
-			default -> checks.fail("scenario", "unknown scenario " + scenario);
+			default -> {
+				if (!ItemManagerScenarios.run(scenario, server, level, spawn, checks)) checks.fail("scenario", "unknown scenario " + scenario);
+			}
 		}
 	}
 
@@ -323,14 +329,14 @@ public final class SphinxTestKit implements ModInitializer {
 		return result;
 	}
 
-	private static ItemStack namedChest(String name) {
+	static ItemStack namedChest(String name) {
 		ItemStack stack = new ItemStack(Items.CHEST);
 		stack.set(DataComponents.CUSTOM_NAME, Component.literal(name));
 		return stack;
 	}
 
 	/** Places the stack the way a player does: right-clicking the top of a block below the target. */
-	private static void place(ServerLevel level, TestPlayer player, ItemStack stack, BlockPos target) {
+	static void place(ServerLevel level, TestPlayer player, ItemStack stack, BlockPos target) {
 		level.getChunk(target);
 		level.setBlock(target, Blocks.AIR.defaultBlockState(), 3);
 		level.setBlock(target.below(), Blocks.STONE.defaultBlockState(), 3);
@@ -348,7 +354,7 @@ public final class SphinxTestKit implements ModInitializer {
 	}
 
 	/** A fake player that keeps the menu it was asked to open, so tests can click in it. */
-	private static final class TestPlayer extends FakePlayer {
+	static final class TestPlayer extends FakePlayer {
 		AbstractContainerMenu menu;
 		InteractionResult lastResult;
 		final List<String> messages = new java.util.ArrayList<>();
@@ -387,16 +393,55 @@ public final class SphinxTestKit implements ModInitializer {
 			containerMenu = inventoryMenu;
 		}
 
+		/** Finishes using the item in {@code hand} at once, as when a drink or meal completes. */
+		void finishUsing(InteractionHand hand) {
+			startUsingItem(hand);
+			completeUsingItem();
+		}
+
 		AbstractContainerMenu use(ServerLevel level, BlockPos pos) {
 			menu = null;
+			// Interact empty-handed, then put the held stack back so scenarios keep their fixtures.
+			ItemStack held = getMainHandItem();
 			setItemInHand(InteractionHand.MAIN_HAND, ItemStack.EMPTY);
 			BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(pos), Direction.UP, pos, false);
 			lastResult = gameMode.useItemOn(this, level, ItemStack.EMPTY, InteractionHand.MAIN_HAND, hit);
+			if (getMainHandItem().isEmpty()) setItemInHand(InteractionHand.MAIN_HAND, held);
 			return menu;
 		}
 	}
 
-	private static final class Checks {
+	/**
+	 * Saves Discord IDs through Sentinel's own save path, as its Discord /sentinel command does, from another
+	 * thread like Discord's. Then checks the running settings and a rejected ID.
+	 */
+	private static void sentinelIds(Checks checks) {
+		Thread discord = Thread.ofPlatform().name("fake-discord").start(() -> {
+			try {
+				SentinelModule.setId(IdSetting.WHITELIST_CHANNEL, "923456789012345678");
+				SentinelModule.setId(IdSetting.BANNED_ROLE, "");
+				checks.check("channel ID applied", SentinelModule.config().whitelist.channelId.equals("923456789012345678"),
+						SentinelModule.config().whitelist.channelId);
+				checks.check("empty role ID applied", SentinelModule.config().bans.bannedRoleId.isEmpty(), SentinelModule.config().bans.bannedRoleId);
+			} catch (Exception e) {
+				checks.fail("saving IDs", e.toString());
+			}
+			try {
+				SentinelModule.setId(IdSetting.BAN_LOG_CHANNEL, "12\"34");
+				checks.fail("rejects a malformed ID", "saved");
+			} catch (Exception e) {
+				checks.check("rejects a malformed ID", SentinelModule.config().bans.logChannelId.equals("323456789012345678"), e.toString());
+			}
+		});
+		try {
+			discord.join(10_000);
+		} catch (InterruptedException e) {
+			Thread.currentThread().interrupt();
+		}
+		checks.check("finished", !discord.isAlive(), "still running");
+	}
+
+	static final class Checks {
 		final String scenario;
 		final List<String> lines = new ArrayList<>();
 		int failures;

@@ -14,15 +14,14 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
+import net.caramel.sphinx.core.ConfigStore;
 import net.caramel.sphinx.core.Permissions;
+import net.caramel.sphinx.modules.density.config.DensitySettings;
 import net.caramel.sphinx.modules.density.config.OreDensityConfig;
-import net.caramel.sphinx.modules.density.config.OreDensityConfigFile;
 import net.caramel.sphinx.modules.density.worldgen.OreFamily;
 import net.caramel.sphinx.modules.density.worldgen.WorldgenState;
 
-import java.io.IOException;
 import java.util.Comparator;
-import java.util.concurrent.CompletableFuture;
 
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
@@ -39,13 +38,8 @@ public final class AydCommands {
                             .distinct()
                             .sorted(Comparator.comparing(Identifier::toString)),
                     builder));
-    private static OreDensityConfigFile configFile;
 
     private AydCommands() {
-    }
-
-    public static void setConfigFile(OreDensityConfigFile file) {
-        configFile = file;
     }
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
@@ -134,22 +128,12 @@ public final class AydCommands {
         return family.orElse(null);
     }
 
-    /** Holds the file's lock from reading the saved settings to publishing the change, so a reload cannot interleave. */
+    /** Saves the change through the shared settings file, which publishes it as the saved config. */
     private static boolean save(CommandSourceStack source, UnaryOperator<OreDensityConfig> change) {
-        if (configFile == null) {
-            source.sendFailure(Component.literal("ore density config is not available"));
-            return false;
-        }
-        try {
-            synchronized (configFile) {
-                OreDensityConfig replacement = change.apply(WorldgenState.savedConfig());
-                configFile.save(replacement);
-                WorldgenState.publishSavedConfig(replacement);
-            }
-            return true;
-        } catch (IOException exception) {
-            source.sendFailure(Component.literal("could not save ore density config: " + exception.getMessage()));
-            return false;
-        }
+        String error = ConfigStore.current().edit("density",
+                section -> DensitySettings.edits(section, change.apply(WorldgenState.savedConfig())));
+        if (error == null) return true;
+        source.sendFailure(Component.literal("could not save ore density config: " + error));
+        return false;
     }
 }
