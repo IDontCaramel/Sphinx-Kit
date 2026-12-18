@@ -1,0 +1,82 @@
+package net.caramel.sphinx.modules.itemmanager;
+
+import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.RequiredArgumentBuilder;
+import com.mojang.brigadier.context.CommandContext;
+import com.mojang.brigadier.suggestion.SuggestionProvider;
+import net.caramel.sphinx.core.Permissions;
+import net.minecraft.commands.CommandSourceStack;
+import net.minecraft.commands.arguments.IdentifierArgument;
+import net.minecraft.commands.arguments.StringArgument;
+import net.minecraft.commands.suggestions.SuggestionContext;
+import net.minecraft.commands.suggestions.SuggestionProviders;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+
+import java.util.OptionalInt;
+import java.util.function.Function;
+import java.util.function.UnaryOperator;
+
+import static net.minecraft.commands.Commands.argument;
+import static net.minecraft.commands.Commands.literal;
+
+/** {@code /im rates|limit|enchant}: edit the server-wide rule for one item. */
+final class ItemManagerCommands {
+	private static final SuggestionProvider<CommandSourceStack> ITEMS = SuggestionProviders.serverOnly(
+			(server, context, builder) -> SuggestionContext.suggestResource(BuiltInRegistries.ITEM.keySet(), builder));
+
+	private ItemManagerCommands() {
+	}
+
+	static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
+		dispatcher.register(literal("im")
+				.requires(Permissions.ITEMMANAGER_EDIT.require())
+				.then(literal("rates").then(item().then(argument("rate", StringArgument.word())
+						.executes(context -> edit(context, "rate", RuleValues::rate,
+								rate -> rule -> rule.withRate(rate), rule -> "rate " + rule.rate())))))
+				.then(literal("limit").then(item()
+						.then(literal("reset").executes(context -> change(context,
+								rule -> rule.withLimit(OptionalInt.empty()), rule -> "no limit")))
+						.then(argument("limit", StringArgument.word())
+								.executes(context -> edit(context, "limit", RuleValues::limit,
+										limit -> rule -> rule.withLimit(OptionalInt.of(limit)), rule -> "limit " + rule.limit().getAsInt())))))
+				.then(literal("enchant").then(item().then(argument("enchant", StringArgument.word())
+						.executes(context -> edit(context, "enchant", RuleValues::enchant,
+								allowed -> rule -> rule.withEnchant(allowed),
+								rule -> rule.enchant() ? "enchanting allowed" : "enchanting blocked"))))));
+	}
+
+	private static RequiredArgumentBuilder<CommandSourceStack, Identifier> item() {
+		return argument("item", IdentifierArgument.id()).suggests(ITEMS);
+	}
+
+	private static <T> int edit(CommandContext<CommandSourceStack> context, String argument, Function<String, T> parse,
+			Function<T, UnaryOperator<ItemRule>> change, Function<ItemRule, String> describe) {
+		T value;
+		try {
+			value = parse.apply(StringArgument.getString(context, argument));
+		} catch (IllegalArgumentException e) {
+			context.getSource().sendFailure(Component.literal(e.getMessage()));
+			return 0;
+		}
+		return change(context, change.apply(value), describe);
+	}
+
+	private static int change(CommandContext<CommandSourceStack> context, UnaryOperator<ItemRule> change, Function<ItemRule, String> describe) {
+		CommandSourceStack source = context.getSource();
+		Identifier id = IdentifierArgument.getId(context, "item");
+		if (!BuiltInRegistries.ITEM.containsKey(id)) {
+			source.sendFailure(Component.literal("unknown item: " + id));
+			return 0;
+		}
+		String error = ItemManagerModule.edit(id, change);
+		if (error != null) {
+			source.sendFailure(Component.literal(error + ", kept the previous settings"));
+			return 0;
+		}
+		ItemRule rule = ItemManagerModule.settings().rule(id);
+		source.sendSuccess(() -> Component.literal(id + ": " + describe.apply(rule)), true);
+		return 1;
+	}
+}

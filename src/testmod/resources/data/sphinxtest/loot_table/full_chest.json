@@ -1,0 +1,17 @@
+{
+  "type": "minecraft:chest",
+  "pools": [
+    {
+      "rolls": 26,
+      "entries": [
+        { "type": "minecraft:item", "name": "minecraft:stone", "modifier": { "type": "minecraft:set_count", "count": 64 } }
+      ]
+    },
+    {
+      "rolls": 1,
+      "entries": [
+        { "type": "minecraft:item", "name": "minecraft:diamond", "modifier": { "type": "minecraft:set_count", "count": 64 } }
+      ]
+    }
+  ]
+}

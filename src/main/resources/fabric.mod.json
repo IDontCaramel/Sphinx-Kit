@@ -1,0 +1,33 @@
+{
+	"schemaVersion": 1,
+	"id": "sphinx",
+	"version": "${version}",
+	"name": "Sphinx Kit",
+	"description": "Server toolkit: Locksmith player shops, Sentinel Discord whitelisting and timed bans, Density ore multipliers, and Item Manager loot rates, inventory limits and enchanting rules.",
+	"authors": ["I_Dont_Caramel"],
+	"license": "MIT",
+	"icon": "assets/sphinx/icon.png",
+	"environment": "server",
+	"entrypoints": {
+		"main": ["net.caramel.sphinx.SphinxKit"]
+	},
+	"mixins": [
+		"sphinx.locksmith.mixins.json",
+		"sphinx.density.mixins.json",
+		"sphinx.item-manager.mixins.json"
+	],
+	"depends": {
+		"fabricloader": ">=0.20.1",
+		"minecraft": "~26.4",
+		"java": ">=25",
+		"fabric-api": "*"
+	},
+	"breaks": {
+		"locksmith": "*",
+		"sentinel": "*",
+		"are-you-dense": "*"
+	},
+	"suggests": {
+		"luckperms": "*"
+	}
+}

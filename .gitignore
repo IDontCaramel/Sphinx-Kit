@@ -1,0 +1,52 @@
+# Gradle output and local server runs.
+.gradle/
+build/
+run/
+out/
+logs/
+
+# Editor and operating-system files.
+*.iml
+.idea/
+.vscode/
+.DS_Store
+
+# Python tooling.
+__pycache__/
+*.py[cod]
+.venv/
+
+# JVM crash diagnostics.
+hs_err_pid*.log
+replay_pid*.log
+
+# Local AI instructions, prompts, and assistant settings.
+/ARCHITECTURE.md
+[Aa][Gg][Ee][Nn][Tt][Ss].md
+[Aa][Gg][Ee][Nn][Tt][Ss].local.md
+[Cc][Ll][Aa][Uu][Dd][Ee].md
+[Cc][Ll][Aa][Uu][Dd][Ee].local.md
+[Gg][Ee][Mm][Ii][Nn][Ii].md
+[Cc][Oo][Dd][Ee][Xx].md
+SKILL.md
+*.instructions.md
+copilot-instructions.md
+/docs/build-prompt.md
+/docs/item-manager-plan.md
+/docs/item-manager-prompt.md
+/docs/unified-config-plan.md
+/docs/unified-config-prompt.md
+.claude/
+.codex/
+.gemini/
+.cursor/
+.agents/
+.cursorrules
+.windsurfrules
+.windsurf/
+.aider*
+
+# Reference projects, kept out of this repository.
+/Sentinel/
+/SafeSale/
+/are-you-dense/
