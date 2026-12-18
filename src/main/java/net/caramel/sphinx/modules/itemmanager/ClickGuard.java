@@ -2,11 +2,16 @@ package net.caramel.sphinx.modules.itemmanager;
 
 import net.caramel.sphinx.modules.itemmanager.ItemLimits.Location;
 import net.caramel.sphinx.modules.itemmanager.ItemLimits.SlotKind;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
+import net.minecraft.world.inventory.ChestMenu;
+import net.minecraft.world.inventory.ContainerInput;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.entity.BarrelBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 
 import java.util.List;
 import java.util.Map;
@@ -37,18 +42,44 @@ public final class ClickGuard {
 		this.settings = ItemManagerModule.settings();
 		this.caps = ItemLimits.caps(settings);
 		this.locations = ItemLimits.locations(player);
-		this.heldBefore = locations.stream().map(location -> location.get().copy()).toArray(ItemStack[]::new);
-		this.slotsBefore = menu.slots.stream().map(slot -> slot.getItem().copy()).toArray(ItemStack[]::new);
+		this.heldBefore = new ItemStack[locations.size()];
+		for (int i = 0; i < heldBefore.length; i++) heldBefore[i] = locations.get(i).get().copy();
+		this.slotsBefore = new ItemStack[menu.slots.size()];
+		for (int i = 0; i < slotsBefore.length; i++) slotsBefore[i] = menu.slots.get(i).getItem().copy();
 		this.countsBefore = ItemLimits.held(locations, caps, settings);
 		this.resultClick = produces || slotIndex >= 0 && slotIndex < menu.slots.size()
 				&& ItemLimits.kind(menu, menu.slots.get(slotIndex), player) == SlotKind.RESULT;
 	}
 
+	// A custom backing container could refill the source slot during a shift-click.
+	private static boolean isPlainChest(AbstractContainerMenu menu) {
+		if (menu.getClass() != ChestMenu.class) return false;
+		Class<?> storage = ((ChestMenu) menu).getContainer().getClass();
+		return storage == ChestBlockEntity.class || storage == BarrelBlockEntity.class;
+	}
+
 	/** Runs {@code click} under the caps. */
-	public static void clicked(AbstractContainerMenu menu, int slotIndex, Player player, Runnable click) {
+	public static void clicked(AbstractContainerMenu menu, int slotIndex, ContainerInput input, Player player, Runnable click) {
 		if (current != null || !ItemLimits.applies(player) || player.containerMenu != menu) {
 			click.run();
 			return;
+		}
+		// Vanilla chest quick moves transfer only the selected stack. Custom menus (including
+		// Locksmith), partial transfers and other click types still need the full rollback guard.
+		if (input == ContainerInput.QUICK_MOVE && isPlainChest(menu)
+				&& slotIndex >= 0 && slotIndex < menu.slots.size()) {
+			Slot slot = menu.slots.get(slotIndex);
+			ItemStack stack = slot.getItem();
+			if (slot.container == player.getInventory() || stack.isEmpty()) {
+				click.run();
+				return;
+			}
+			int allowed = ItemLimits.allowedUnits((ServerPlayer) player, stack).orElse(stack.getCount());
+			if (allowed == 0) return;
+			if (allowed >= stack.getCount()) {
+				click.run();
+				return;
+			}
 		}
 		ClickGuard guard = new ClickGuard(menu, slotIndex, player, false);
 		current = guard;
@@ -83,7 +114,10 @@ public final class ClickGuard {
 		ClickGuard guard = current;
 		if (guard == null) return false;
 		Map<Item, Long> now = ItemLimits.held(guard.locations, guard.caps, guard.settings);
-		return guard.caps.keySet().stream().anyMatch(item -> guard.excess(item, now) > 0);
+		for (Item item : now.keySet()) {
+			if (guard.excess(item, now) > 0) return true;
+		}
+		return false;
 	}
 
 	/** How far {@code item} went past what the click was allowed to add. */

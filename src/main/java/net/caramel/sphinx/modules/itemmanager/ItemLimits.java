@@ -168,10 +168,70 @@ public final class ItemLimits {
 		if (offer.isEmpty() || !applies(player)) return OptionalInt.empty();
 		ItemManagerSettings settings = ItemManagerModule.settings();
 		Map<Item, Integer> caps = caps(settings);
+		if ((!settings.countBundles() || !offer.has(DataComponents.BUNDLE_CONTENTS))
+				&& (!settings.countShulkers() || !offer.has(DataComponents.CONTAINER))) {
+			Item item = offer.getItem();
+			Integer cap = caps.get(item);
+			if (cap == null) return OptionalInt.empty();
+			return OptionalInt.of(Math.min(offer.getCount(), room(player, item, cap, settings)));
+		}
 		Map<Item, Long> perUnit = perUnit(offer, caps, settings);
 		if (perUnit.isEmpty()) return OptionalInt.empty();
 		Map<Item, Long> held = held(locations(player), caps, settings);
 		return OptionalInt.of(allowedUnits(offer.getCount(), perUnit, held, caps));
+	}
+
+	/** A plain offer only needs one count. Stop as soon as the cap is met, even inside a box. */
+	private static int room(Player player, Item item, int cap, ItemManagerSettings settings) {
+		if (cap == 0) return 0;
+		AbstractContainerMenu menu = player.containerMenu;
+		int left = remaining(menu.getCarried(), item, cap, settings);
+		Inventory inventory = player.getInventory();
+		for (int i = 0; left > 0 && i < inventory.getContainerSize(); i++) {
+			left = remaining(inventory.getItem(i), item, left, settings);
+		}
+		if (left > 0) left = personalRoom(player.inventoryMenu, player, item, left, settings);
+		if (left > 0 && menu != player.inventoryMenu && isPersonal(menu)) {
+			left = personalRoom(menu, player, item, left, settings);
+		}
+		return left;
+	}
+
+	private static int personalRoom(AbstractContainerMenu menu, Player player, Item item, int left, ItemManagerSettings settings) {
+		for (Slot slot : menu.slots) {
+			if (kind(menu, slot, player) == SlotKind.HELD) {
+				left = remaining(slot.getItem(), item, left, settings);
+				if (left == 0) break;
+			}
+		}
+		return left;
+	}
+
+	static int remaining(ItemInstance stack, Item item, int left, ItemManagerSettings settings) {
+		int count = stack.count();
+		if (count <= 0) return left;
+		if (stack.typeHolder().value() == item) {
+			left -= count;
+			if (left <= 0) return 0;
+		}
+		BundleContents bundle = settings.countBundles() ? stack.get(DataComponents.BUNDLE_CONTENTS) : null;
+		ItemContainerContents box = settings.countShulkers() ? stack.get(DataComponents.CONTAINER) : null;
+		if (bundle == null && box == null) return left;
+		// Count one copy of the contents, then account for stacked containers without overflowing.
+		int room = left;
+		if (bundle != null) {
+			for (ItemStackTemplate inner : bundle.items()) {
+				room = remaining(inner, item, room, settings);
+				if (room == 0) return 0;
+			}
+		}
+		if (box != null) {
+			for (ItemStackTemplate inner : box.nonEmptyItems()) {
+				room = remaining(inner, item, room, settings);
+				if (room == 0) return 0;
+			}
+		}
+		return (int) Math.max(0L, left - (long) count * (left - room));
 	}
 
 	/** The largest number of units, up to {@code offered}, whose contents keep every capped item within its cap. */
@@ -232,7 +292,7 @@ public final class ItemLimits {
 	/** True when the caps let the player take one of {@code stack}. */
 	public static boolean mayTake(Player player, ItemStack stack) {
 		if (stack.isEmpty() || !applies(player)) return true;
-		OptionalInt allowed = allowedUnits((ServerPlayer) player, stack.copyWithCount(1));
+		OptionalInt allowed = allowedUnits((ServerPlayer) player, stack);
 		return allowed.isEmpty() || allowed.getAsInt() >= 1;
 	}
 
@@ -241,7 +301,7 @@ public final class ItemLimits {
 	 * delivered, and the rest drops at the player's feet.
 	 */
 	public static ItemStack filledResult(ItemStack used, Player player, ItemStack result, java.util.function.Supplier<ItemStack> vanilla) {
-		if (!applies(player) || allowedUnits((ServerPlayer) player, result).isEmpty()) return vanilla.get();
+		if (!applies(player)) return vanilla.get();
 		int allowed = allowedUnits((ServerPlayer) player, result).orElse(result.getCount());
 		if (allowed >= result.getCount()) return vanilla.get();
 		used.consume(1, player);

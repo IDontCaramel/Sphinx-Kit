@@ -13,6 +13,10 @@ public final class OreFamilyDiscovery {
     public record RejectionReason(Identifier id, Rejection reason, String detail) {}
     public record Result(OreFamilyCatalog catalog, List<RejectionReason> rejections) {}
 
+    static boolean isOre(String type) {
+        return "minecraft:ore".equals(type) || "minecraft:scattered_ore".equals(type);
+    }
+
     public Result discover(Map<Identifier, JsonObject> configuredFeatures,
                            Map<Identifier, JsonObject> placedFeatures,
                            Predicate<Identifier> registeredBlock) {
@@ -23,7 +27,7 @@ public final class OreFamilyDiscovery {
             Identifier id = entry.getKey();
             JsonObject json = entry.getValue();
             String type = string(json, "type");
-            if (!"minecraft:ore".equals(type) && !"minecraft:scattered_ore".equals(type)) {
+            if (!isOre(type)) {
                 rejections.add(new RejectionReason(id, Rejection.UNSUPPORTED_FEATURE, "unsupported feature type"));
                 continue;
             }

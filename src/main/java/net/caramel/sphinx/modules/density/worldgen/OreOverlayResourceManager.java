@@ -46,20 +46,30 @@ public final class OreOverlayResourceManager implements ResourceManager {
 
     @Override
     public Map<Identifier, Resource> listResources(String prefix, ResourceManager.Selector predicate) {
-        Map<Identifier, Resource> resources = new HashMap<>(delegate.listResources(prefix, predicate));
-        generatedResources.forEach((id, resource) -> { if (id.getPath().startsWith(prefix) && predicate.isIncluded(id)) resources.put(id, resource); });
-        return Map.copyOf(resources);
+        var original = delegate.listResources(prefix, predicate);
+        Map<Identifier, Resource> merged = null;
+        for (var entry : generatedResources.entrySet()) {
+            Identifier id = entry.getKey();
+            if (!id.getPath().startsWith(prefix) || !predicate.isIncluded(id)) continue;
+            if (merged == null) merged = new HashMap<>(original);
+            merged.put(id, entry.getValue());
+        }
+        return merged == null ? original : Map.copyOf(merged);
     }
 
     @Override
     public Map<Identifier, List<Resource>> listResourceStacks(String prefix, ResourceManager.Selector predicate) {
-        Map<Identifier, List<Resource>> resources = new HashMap<>();
-        delegate.listResourceStacks(prefix, predicate).forEach((id, values) -> resources.put(id, new ArrayList<>(values)));
-        generatedResources.forEach((id, resource) -> {
-            if (id.getPath().startsWith(prefix) && predicate.isIncluded(id)) resources.computeIfAbsent(id, ignored -> new ArrayList<>()).add(resource);
-        });
-        resources.replaceAll((id, values) -> List.copyOf(values));
-        return Map.copyOf(resources);
+        var original = delegate.listResourceStacks(prefix, predicate);
+        Map<Identifier, List<Resource>> merged = null;
+        for (var entry : generatedResources.entrySet()) {
+            Identifier id = entry.getKey();
+            if (!id.getPath().startsWith(prefix) || !predicate.isIncluded(id)) continue;
+            if (merged == null) merged = new HashMap<>(original);
+            List<Resource> stack = new ArrayList<>(original.getOrDefault(id, List.of()));
+            stack.add(entry.getValue());
+            merged.put(id, List.copyOf(stack));
+        }
+        return merged == null ? original : Map.copyOf(merged);
     }
 
     @Override

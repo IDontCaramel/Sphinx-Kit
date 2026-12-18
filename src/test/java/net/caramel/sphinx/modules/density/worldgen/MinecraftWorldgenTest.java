@@ -62,6 +62,26 @@ class MinecraftWorldgenTest {
         assertTrue(output.size() > 4800 && output.size() < 5200, "fractional attempts: " + output.size());
     }
 
+    @Test
+    void precomputedRatesPreserveTheRandomSequenceOfDownstreamPlacements() {
+        for (double rate : new double[]{0, 0.1, 0.5, 1, 1.25, 2.5, 9.99, 10}) {
+            var modifier = new RateScalePlacementModifier(rate);
+            var expected = RandomSource.create(123);
+            var actual = RandomSource.create(123);
+            for (int i = 0; i < 100; i++) {
+                int whole = (int) Math.floor(rate);
+                double fraction = rate - whole;
+                var draws = new ArrayList<Integer>();
+                for (int j = 0; j < whole; j++) draws.add(expected.nextInt());
+                if (fraction > 0 && expected.nextFloat() < fraction) draws.add(expected.nextInt());
+                var output = new ArrayList<Integer>();
+                modifier.modify(null, actual, BlockPos.ZERO, pos -> output.add(actual.nextInt()));
+                assertEquals(draws, output);
+            }
+            assertEquals(expected.nextLong(), actual.nextLong());
+        }
+    }
+
     private static JsonObject vanillaJson(String path) throws Exception {
         try (var input = MinecraftWorldgenTest.class.getResourceAsStream("/data/minecraft/" + path + ".json")) {
             assertNotNull(input, "Minecraft resource missing: " + path);

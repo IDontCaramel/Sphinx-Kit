@@ -16,7 +16,7 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class AbstractContainerMenuMixin {
 	@WrapMethod(method = "clicked")
 	private void sphinx$guardClick(int slotIndex, int buttonNum, ContainerInput input, Player player, Operation<Void> original) {
-		ClickGuard.clicked((AbstractContainerMenu) (Object) this, slotIndex, player, () -> original.call(slotIndex, buttonNum, input, player));
+		ClickGuard.clicked((AbstractContainerMenu) (Object) this, slotIndex, input, player, () -> original.call(slotIndex, buttonNum, input, player));
 	}
 
 	@WrapOperation(method = "doClick", at = @At(value = "INVOKE",

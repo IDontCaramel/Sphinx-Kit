@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.caramel.sphinx.modules.locksmith.LocksmithModule;
 import net.caramel.sphinx.modules.locksmith.ShopEvents;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -17,7 +18,7 @@ import org.spongepowered.asm.mixin.Mixin;
 public abstract class BlockItemMixin {
 	@WrapMethod(method = "place")
 	private InteractionResult locksmith$afterPlace(BlockPlaceContext context, Operation<InteractionResult> original) {
-		if (!LocksmithModule.isActive()) {
+		if (!LocksmithModule.isActive() || !context.getItemInHand().has(DataComponents.CUSTOM_NAME)) {
 			return original.call(context);
 		}
 		// Placing consumes the stack, and an empty stack no longer exposes its components.

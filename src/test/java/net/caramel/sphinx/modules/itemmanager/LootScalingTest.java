@@ -17,6 +17,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.OptionalInt;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 import java.util.function.DoubleSupplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -116,6 +117,9 @@ class LootScalingTest {
 		assertEquals(expected, random.nextLong(), "the random sequence is untouched");
 		ItemManagerModule.publish(ItemManagerSettings.DEFAULT.with(Identifier.parse("minecraft:dirt"), rule -> rule.withLimit(OptionalInt.of(3))));
 		assertSame(drops, LootScaling.scale(drops, random));
+		assertSame(drops, LootScaling.splitForContainer(drops, random).ordinary());
+		Consumer<ItemStack> output = stack -> {};
+		assertSame(output, LootScaling.scale(output, random));
 	}
 
 	@Test

@@ -27,6 +27,12 @@ public final class ItemManagerModule implements SphinxModule<ItemManagerSettings
 	/** The settings gameplay uses. Null while the module is off, so every hook passes through. Written on the server thread. */
 	private static volatile ItemManagerSettings active;
 	private static volatile boolean limited;
+	private static volatile ItemManagerSettings lootSettings;
+
+	/** Null when no loot rates change, even if other rules are active. */
+	static ItemManagerSettings lootSettings() {
+		return lootSettings;
+	}
 
 	/** The active settings, or null when Item Manager is off. */
 	public static ItemManagerSettings settings() {
@@ -108,6 +114,7 @@ public final class ItemManagerModule implements SphinxModule<ItemManagerSettings
 	static void publish(ItemManagerSettings settings) {
 		active = settings;
 		limited = settings.hasLimits();
+		lootSettings = settings.rules().values().stream().anyMatch(rule -> rule.rate() != 1.0) ? settings : null;
 		MinecraftServer running = server;
 		if (running != null) EnchantRules.refreshOpenMenus(running);
 	}

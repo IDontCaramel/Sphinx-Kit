@@ -11,15 +11,43 @@ import net.minecraft.world.level.levelgen.placement.PlacementModifier;
 
 import java.util.function.Consumer;
 
-public record RateScalePlacementModifier(double multiplier) implements PlacementModifier {
+public final class RateScalePlacementModifier implements PlacementModifier {
     public static final MapCodec<RateScalePlacementModifier> CODEC = RecordCodecBuilder.mapCodec(instance -> instance.group(
             Codec.doubleRange(0.0, 10.0).fieldOf("multiplier").forGetter(RateScalePlacementModifier::multiplier)
     ).apply(instance, RateScalePlacementModifier::new));
 
+    private final double multiplier;
+    private final int whole;
+    private final double fraction;
+
+    public RateScalePlacementModifier(double multiplier) {
+        this.multiplier = multiplier;
+        this.whole = (int) Math.floor(multiplier);
+        this.fraction = multiplier - whole;
+    }
+
+    public double multiplier() {
+        return multiplier;
+    }
+
+    @Override
+    public boolean equals(Object other) {
+        return other instanceof RateScalePlacementModifier that && Double.compare(multiplier, that.multiplier) == 0;
+    }
+
+    @Override
+    public int hashCode() {
+        return Double.hashCode(multiplier);
+    }
+
+    @Override
+    public String toString() {
+        return "RateScalePlacementModifier[multiplier=" + multiplier + "]";
+    }
+
     @Override
     public void modify(PlacementContext context, RandomSource random, BlockPos pos, Consumer<BlockPos> output) {
-        int whole = (int) Math.floor(multiplier);
-        double fraction = multiplier - whole;
+        // Downstream placement consumes randomness. Draw for the fractional attempt last.
         for (int i = 0; i < whole; i++) output.accept(pos);
         if (fraction > 0.0 && random.nextFloat() < fraction) output.accept(pos);
     }

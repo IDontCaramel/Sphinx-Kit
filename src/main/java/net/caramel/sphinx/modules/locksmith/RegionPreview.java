@@ -84,6 +84,7 @@ public final class RegionPreview {
 
 	private static void onEndServerTick(MinecraftServer server) {
 		serverTicks++;
+		if (ACTIVE_PREVIEWS.isEmpty()) return;
 		Iterator<RenderedPreview> iterator = ACTIVE_PREVIEWS.values().iterator();
 		while (iterator.hasNext()) {
 			RenderedPreview rendered = iterator.next();

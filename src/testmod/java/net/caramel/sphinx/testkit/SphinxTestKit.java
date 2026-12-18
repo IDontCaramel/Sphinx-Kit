@@ -154,6 +154,7 @@ public final class SphinxTestKit implements ModInitializer {
 	/** Counts diamond ore in freshly generated chunks far from spawn. Same seed and area every run. */
 	private static void countOres(ServerLevel level, Checks checks) {
 		int diamonds = 0;
+		long layout = 1;
 		int chunks = 0;
 		BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
 		for (int cx = 200; cx < 208; cx++) {
@@ -165,13 +166,17 @@ public final class SphinxTestKit implements ModInitializer {
 						for (int y = level.getMinY(); y < 16; y++) {
 							pos.set(chunk.getPos().getMinBlockX() + x, y, chunk.getPos().getMinBlockZ() + z);
 							var state = chunk.getBlockState(pos);
-							if (state.is(Blocks.DIAMOND_ORE) || state.is(Blocks.DEEPSLATE_DIAMOND_ORE)) diamonds++;
+							if (state.is(Blocks.DIAMOND_ORE) || state.is(Blocks.DEEPSLATE_DIAMOND_ORE)) {
+								diamonds++;
+								layout = 31 * layout + pos.asLong();
+								layout = 31 * layout + (state.is(Blocks.DIAMOND_ORE) ? 1 : 2);
+							}
 						}
 					}
 				}
 			}
 		}
-		checks.lines.add("SPHINXTEST ORES chunks=" + chunks + " diamond=" + diamonds);
+		checks.lines.add("SPHINXTEST ORES chunks=" + chunks + " diamond=" + diamonds + " layout=" + Long.toHexString(layout));
 	}
 
 	private static void create(MinecraftServer server, ServerLevel level, TestPlayer owner, BlockPos commandShop,

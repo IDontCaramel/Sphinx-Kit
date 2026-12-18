@@ -13,10 +13,26 @@ public final class OreOverlayBuilder {
     public Result build(Map<Identifier, JsonObject> placedFeatures,
                         OreFamilyCatalog catalog,
                         Map<Identifier, Double> activeMultipliers) {
+        Map<OreFamily, Double> resolved = new HashMap<>();
+        for (OreFamily family : catalog.families()) {
+            for (Identifier block : family.blockIds()) {
+                Double multiplier = activeMultipliers.get(block);
+                if (multiplier != null) {
+                    resolved.put(family, multiplier);
+                    break;
+                }
+            }
+        }
+        return buildResolved(placedFeatures, catalog, resolved);
+    }
+
+    public Result buildResolved(Map<Identifier, JsonObject> placedFeatures,
+                                OreFamilyCatalog catalog,
+                                Map<OreFamily, Double> activeMultipliers) {
         Map<Identifier, String> generated = new TreeMap<>(Comparator.comparing(Identifier::toString));
         int skipped = 0;
         for (OreFamily family : catalog.families()) {
-            double multiplier = family.blockIds().stream().map(activeMultipliers::get).filter(Objects::nonNull).findFirst().orElse(1.0);
+            double multiplier = activeMultipliers.getOrDefault(family, 1.0);
             if (Double.compare(multiplier, 1.0) == 0) continue;
             for (Identifier placedId : family.placedFeatureIds()) {
                 JsonObject source = placedFeatures.get(placedId);

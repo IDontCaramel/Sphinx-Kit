@@ -373,6 +373,9 @@ final class ItemManagerScenarios {
 		menu.clicked(1, 0, ContainerInput.PICKUP, pat);
 		checks.check("depositing works at the cap", chest.getItem(1).getCount() == 16 && held(pat, Items.DIAMOND) == 0,
 				"chest " + chest.getItem(1) + ", held " + held(pat, Items.DIAMOND));
+		menu.clicked(1, 0, ContainerInput.QUICK_MOVE, pat);
+		checks.check("shift-click takes a whole stack that exactly fits", chest.getItem(1).isEmpty() && held(pat, Items.DIAMOND) == 16,
+				"chest " + chest.getItem(1) + ", held " + held(pat, Items.DIAMOND));
 		pat.closeContainer();
 
 		chest = chest(level, chestPos);

@@ -56,8 +56,9 @@ public final class LootScaling {
 
 	/** The rate for this stack, or 1 when no rule applies or the stack carries stored items. */
 	static double rateFor(ItemManagerSettings settings, ItemStack stack) {
-		if (stack.isEmpty() || settings.rules().isEmpty() || carriesContents(stack)) return 1.0;
-		return settings.rule(BuiltInRegistries.ITEM.getKey(stack.getItem())).rate();
+		if (stack.isEmpty()) return 1.0;
+		double rate = settings.rule(BuiltInRegistries.ITEM.getKey(stack.getItem())).rate();
+		return rate != 1.0 && carriesContents(stack) ? 1.0 : rate;
 	}
 
 	/** Filled shulker boxes, bundles, beehives and other drops that hold a possession rather than new loot. */
@@ -81,8 +82,8 @@ public final class LootScaling {
 
 	/** Scales a finished list of drops. Returns the same list when nothing changes. */
 	public static List<ItemStack> scale(List<ItemStack> drops, RandomSource random) {
-		ItemManagerSettings settings = ItemManagerModule.settings();
-		if (settings == null || settings.rules().isEmpty() || drops.isEmpty()) return drops;
+		ItemManagerSettings settings = ItemManagerModule.lootSettings();
+		if (settings == null || drops.isEmpty()) return drops;
 		List<ItemStack> scaled = null;
 		for (int i = 0; i < drops.size(); i++) {
 			ItemStack stack = drops.get(i);
@@ -99,8 +100,8 @@ public final class LootScaling {
 
 	/** Wraps a drop consumer so that each generated stack is scaled before it reaches the world. */
 	public static Consumer<ItemStack> scale(Consumer<ItemStack> output, RandomSource random) {
-		ItemManagerSettings settings = ItemManagerModule.settings();
-		if (settings == null || settings.rules().isEmpty()) return output;
+		ItemManagerSettings settings = ItemManagerModule.lootSettings();
+		if (settings == null) return output;
 		return stack -> {
 			double rate = rateFor(settings, stack);
 			if (rate == 1.0) output.accept(stack);
@@ -116,8 +117,8 @@ public final class LootScaling {
 	}
 
 	public static ContainerLoot splitForContainer(List<ItemStack> rolled, RandomSource random) {
-		ItemManagerSettings settings = ItemManagerModule.settings();
-		if (settings == null || settings.rules().isEmpty()) return new ContainerLoot(rolled, List.of());
+		ItemManagerSettings settings = ItemManagerModule.lootSettings();
+		if (settings == null) return new ContainerLoot(rolled, List.of());
 		List<ItemStack> ordinary = new ArrayList<>(rolled.size());
 		List<ItemStack> bonus = new ArrayList<>();
 		for (ItemStack stack : rolled) {

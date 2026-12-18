@@ -82,6 +82,21 @@ class ItemLimitsTest {
 	}
 
 	@Test
+	void singleItemRoomMatchesFullCountsAcrossStorageSettings() {
+		ItemStack boxes = shulkerWith(new ItemStack(Items.DIAMOND, 3), bundleWith(new ItemStack(Items.DIAMOND, 2)));
+		boxes.setCount(2);
+		for (boolean bundles : List.of(true, false)) {
+			for (boolean shulkers : List.of(true, false)) {
+				ItemManagerSettings settings = settings(bundles, shulkers);
+				long held = count(settings, boxes).getOrDefault(Items.DIAMOND, 0L);
+				for (int cap : List.of(1, 6, 9, 10, 16, Integer.MAX_VALUE)) {
+					assertEquals(Math.max(0, cap - held), ItemLimits.remaining(boxes, Items.DIAMOND, cap, settings));
+				}
+			}
+		}
+	}
+
+	@Test
 	void filledContainerMovesWholeOrNotAtAll() {
 		ItemManagerSettings settings = settings(true, true);
 		Map<Item, Integer> caps = ItemLimits.caps(settings);
