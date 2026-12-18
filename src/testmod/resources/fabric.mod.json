@@ -1,15 +1,15 @@
 {
 	"schemaVersion": 1,
-	"id": "sphinx-testkit",
+	"id": "sk-testkit",
 	"version": "1.0.0",
 	"name": "Sphinx Kit test kit",
 	"description": "Test-only fake players for Sphinx Kit smoke servers. Never install on a real server.",
 	"environment": "server",
 	"entrypoints": {
-		"main": ["net.caramel.sphinx.testkit.SphinxTestKit"]
+		"main": ["net.caramel.sk.testkit.SkTestKit"]
 	},
 	"depends": {
-		"sphinx": "*",
+		"sphinx-kit": "*",
 		"fabric-api": "*"
 	}
 }

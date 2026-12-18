@@ -1,20 +1,20 @@
 {
 	"schemaVersion": 1,
-	"id": "sphinx",
+	"id": "sphinx-kit",
 	"version": "${version}",
 	"name": "Sphinx Kit",
-	"description": "Server toolkit: Locksmith player shops, Sentinel Discord whitelisting and timed bans, Density ore multipliers, and Item Manager loot rates, inventory limits and enchanting rules.",
+	"description": "Server toolkit: Locksmith player shops, Sentinel Discord whitelisting and timed bans, are-you-dense (ayd) ore multipliers, and Item Manager loot rates, inventory limits and enchanting rules.",
 	"authors": ["I_Dont_Caramel"],
 	"license": "MIT",
-	"icon": "assets/sphinx/icon.png",
+	"icon": "assets/sphinx-kit/icon.png",
 	"environment": "server",
 	"entrypoints": {
-		"main": ["net.caramel.sphinx.SphinxKit"]
+		"main": ["net.caramel.sk.SphinxKit"]
 	},
 	"mixins": [
-		"sphinx.locksmith.mixins.json",
-		"sphinx.density.mixins.json",
-		"sphinx.item-manager.mixins.json"
+		"sphinx-kit.locksmith.mixins.json",
+		"sphinx-kit.density.mixins.json",
+		"sphinx-kit.item-manager.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.20.1",

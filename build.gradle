@@ -21,7 +21,7 @@ sourceSets {
 
 loom {
 	mods {
-		sphinx {
+		sk {
 			sourceSet sourceSets.main
 		}
 	}
@@ -83,7 +83,7 @@ java {
 shadowJar {
 	configurations = [project.configurations.bundle]
 	archiveClassifier = ''
-	def prefix = 'net.caramel.sphinx.shadow'
+	def prefix = 'net.caramel.sk.shadow'
 	relocate 'net.dv8tion', "${prefix}.jda"
 	relocate 'com.fasterxml', "${prefix}.fasterxml"
 	relocate 'okhttp3', "${prefix}.okhttp3"
@@ -113,7 +113,7 @@ jar {
 }
 
 tasks.register('testmodJar', Jar) {
-	archiveBaseName = 'sphinx-testkit'
+	archiveBaseName = 'sk-testkit'
 	destinationDirectory = layout.buildDirectory.dir('testmod')
 	from sourceSets.testmod.output
 }

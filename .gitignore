@@ -1,11 +1,24 @@
+# Gradle output and local server runs.
 .gradle/
 build/
 run/
 out/
+logs/
+
+# Editor and operating-system files.
 *.iml
 .idea/
+.vscode/
 .DS_Store
-logs/
+
+# Python tooling.
+__pycache__/
+*.py[cod]
+.venv/
+
+# JVM crash diagnostics.
+hs_err_pid*.log
+replay_pid*.log
 
 # Local AI instructions, prompts, and assistant settings.
 /ARCHITECTURE.md
@@ -37,4 +50,3 @@ copilot-instructions.md
 /Sentinel/
 /SafeSale/
 /are-you-dense/
-__pycache__/

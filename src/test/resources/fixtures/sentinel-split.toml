@@ -4,7 +4,7 @@
 # then right-click a server, channel or role and pick "Copy ID".
 # Leave an ID empty ("") to turn that feature off.
 #
-# Run /sentinel reload or /sphinx reload after editing this file.
+# Run /sentinel reload or /sphinx-kit reload after editing this file.
 
 [discord]
 # Bot token from the Discord Developer Portal.
@@ -63,8 +63,8 @@ Reason: {reason}"""
 
 [permissions]
 # Operator level needed for /sban (0-4) and /sentinel reload (0-4) when no
-# permissions mod sets the node. With a permissions mod, use sphinx.sentinel.ban
-# and sphinx.admin. Sentinel's older nodes sentinel.command.sban and
+# permissions mod sets the node. With a permissions mod, use sphinx-kit.sentinel.ban
+# and sphinx-kit.admin. Sentinel's older nodes sentinel.command.sban and
 # sentinel.command.reload still apply when the new node is not set.
 sban_level = 3
 reload_level = 4
