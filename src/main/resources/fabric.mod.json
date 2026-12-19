@@ -3,7 +3,7 @@
 	"id": "sphinx-kit",
 	"version": "${version}",
 	"name": "Sphinx Kit",
-	"description": "Server toolkit: Locksmith player shops, Sentinel Discord whitelisting and timed bans, are-you-dense (ayd) ore multipliers, and Item Manager loot rates, inventory limits and enchanting rules.",
+	"description": "Server toolkit: Locksmith player shops, Sentinel Discord whitelisting and timed bans, are-you-dense (ayd) ore multipliers, Item Manager loot rates, inventory limits and enchanting rules, and Soulbooks that act on the player who signed them.",
 	"authors": ["I_Dont_Caramel"],
 	"license": "MIT",
 	"icon": "assets/sphinx-kit/icon.png",
@@ -14,7 +14,8 @@
 	"mixins": [
 		"sphinx-kit.locksmith.mixins.json",
 		"sphinx-kit.density.mixins.json",
-		"sphinx-kit.item-manager.mixins.json"
+		"sphinx-kit.item-manager.mixins.json",
+		"sphinx-kit.soulbook.mixins.json"
 	],
 	"depends": {
 		"fabricloader": ">=0.20.1",

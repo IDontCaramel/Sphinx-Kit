@@ -64,6 +64,7 @@ public final class SkTestKit implements ModInitializer {
 			PENDING.clear();
 			due.forEach(Runnable::run);
 			ItemManagerScenarios.tick();
+			SoulbookScenarios.tick();
 		});
 		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> dispatcher.register(
 				literal("sktest").then(argument("scenario", StringArgument.word()).executes(context -> {
@@ -71,16 +72,24 @@ public final class SkTestKit implements ModInitializer {
 					String scenario = StringArgument.getString(context, "scenario");
 					PENDING.add(() -> {
 						Checks checks = new Checks(scenario);
+						if (scenario.startsWith("sb-")) {
+							SoulbookScenarios.start(scenario, server, checks, () -> report(checks));
+							return;
+						}
 						try {
 							run(scenario, server, checks);
 						} catch (RuntimeException e) {
 							checks.fail("exception", e.toString());
 						}
-						checks.lines.forEach(LOGGER::info);
-						LOGGER.info("SKTEST DONE {} failures={}", scenario, checks.failures);
+						report(checks);
 					});
 					return 1;
 				}))));
+	}
+
+	private static void report(Checks checks) {
+		checks.lines.forEach(LOGGER::info);
+		LOGGER.info("SKTEST DONE {} failures={}", checks.scenario, checks.failures);
 	}
 
 	private static void run(String scenario, MinecraftServer server, Checks checks) {

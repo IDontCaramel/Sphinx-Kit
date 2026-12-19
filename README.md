@@ -6,6 +6,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **Sentinel** links Discord accounts, manages whitelisting and handles timed bans.
 - **are-you-dense (ayd)** changes ore generation in new chunks.
 - **Item Manager** sets loot rates, inventory limits and enchanting rules.
+- **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
 
 Each module can be disabled.
 
@@ -49,7 +50,7 @@ The installable jar is `build/libs/sphinx-kit-<version>.jar`. Run `./gradlew tes
 
 Start the server once to create `config/sphinx-kit/sphinx-kit.toml`. Edit the generated settings, then run `/sphinx-kit reload`. Run `/sphinx-kit status` to check for errors.
 
-Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]` and `[item-manager]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
+Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]`, `[item-manager]` and `[soulbook]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
 
 For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply the token through the `SENTINEL_TOKEN` environment variable. Use `/sentinel reload` after changing the settings. In Discord, `/sentinel channel`, `/sentinel role` and `/sentinel settings` configure channels and roles.
 
@@ -73,6 +74,18 @@ For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply th
 Place a prepared shop chest and open it to stock items and collect payment. Other players open a buying screen.
 
 Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
+
+### Soulbooks
+
+Sign a book and quill with the title `soulbook`, or rename a signed book to `soulbook` in an anvil. Capital letters and the book's contents do not matter. The book is now bound to the player who signed it, and anyone can carry it.
+
+- **Fire or lava** burns the signer until they die.
+- **Water** drowns the signer until they die. The book must stay in the water for 3 seconds.
+- **The ground** makes the book move slowly towards the signer.
+
+A curse continues after a logout or a server restart. The signer cannot heal while it lasts. It waits while they are in creative or spectator mode, and any death ends it.
+
+While the signer is offline or dead, or already cursed, fire throws the book back out and water leaves it floating. A book on the ground stays in place and blinks until it despawns while the signer is offline, dead or in another dimension.
 
 ### Permissions
 
