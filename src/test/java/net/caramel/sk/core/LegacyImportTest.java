@@ -112,7 +112,7 @@ class LegacyImportTest {
 		assertEquals(fields(new SentinelConfig()), fields(sections.get("sentinel").settings()));
 		assertEquals(new LocksmithSettings(100), sections.get("locksmith").settings());
 		assertEquals(ItemManagerSettings.DEFAULT, sections.get("item-manager").settings());
-		assertEquals(Map.of("locksmith", "defaults", "sentinel", "defaults", "density", "defaults", "item-manager", "defaults"), candidate.sources());
+		assertEquals(Map.of("locksmith", "defaults", "sentinel", "defaults", "density", "defaults", "item-manager", "defaults", "towns", "defaults"), candidate.sources());
 		try (Stream<Path> files = Files.walk(config)) {
 			assertEquals(List.of(config), files.toList(), "preparing writes nothing");
 		}
@@ -122,7 +122,7 @@ class LegacyImportTest {
 	void threeModuleSwitchesKeepItemManagerOnAndFalseSwitchesOff() throws Exception {
 		write("sphinx-kit/sphinx-kit.toml", "# old switches\n[modules]\nlocksmith = true\nsentinel = false\ndensity = true\n");
 		LegacyImport.Candidate candidate = LegacyImport.prepare(config, current(), MODULES, SettingsFiles.DEFAULT);
-		assertEquals(Map.of("locksmith", true, "sentinel", false, "density", true, "item-manager", true), candidate.switches());
+		assertEquals(Map.of("locksmith", true, "sentinel", false, "density", true, "item-manager", true, "towns", true), candidate.switches());
 		Map<String, SkConfig.Section> sections = sections(candidate.text());
 		assertFalse(sections.get("sentinel").enabled());
 		assertTrue(sections.get("item-manager").enabled());
@@ -149,7 +149,7 @@ class LegacyImportTest {
 				""");
 		LegacyImport.Candidate candidate = LegacyImport.prepare(config, current(), MODULES, SettingsFiles.DEFAULT);
 		Map<String, SkConfig.Section> sections = sections(candidate.text());
-		sections.values().forEach(section -> assertFalse(section.enabled()));
+		sections.forEach((id, section) -> assertEquals(id.equals("towns"), section.enabled(), id));
 
 		assertEquals(new LocksmithSettings(0), sections.get("locksmith").settings());
 		assertEquals(fields(legacy("sentinel", SENTINEL)), fields(sections.get("sentinel").settings()));
@@ -276,7 +276,7 @@ class LegacyImportTest {
 		assertFalse(SkConfig.parse("# nothing here\n", MODULES).usable());
 		assertEquals("config/sphinx-kit/sphinx-kit.toml · line 3, column 11: Locksmith · locksmith.enabled must be true or false.",
 				SkConfig.parse("[locksmith]\n\nenabled = \"yes\"\n", MODULES).problems().getFirst().toString());
-		assertEquals("config/sphinx-kit/sphinx-kit.toml · line 2, column 9: modules.shops is not a Sphinx Kit module, expected one of locksmith, sentinel, density, item-manager.",
+		assertEquals("config/sphinx-kit/sphinx-kit.toml · line 2, column 9: modules.shops is not a Sphinx Kit module, expected one of locksmith, sentinel, density, item-manager, towns.",
 				SkConfig.parse("[modules]\nshops = true\n", MODULES).problems().getFirst().toString());
 		assertEquals("config/sphinx-kit/sphinx-kit.toml · line 1, column 1: Invalid TOML.",
 				SkConfig.parse("[modules\n", MODULES).problems().getFirst().toString().replaceFirst("column \\d+", "column 1"));

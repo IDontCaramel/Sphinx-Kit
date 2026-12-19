@@ -5,6 +5,7 @@ import net.caramel.sk.modules.density.config.OreDensityConfig;
 import net.caramel.sk.modules.itemmanager.ItemManagerSettings;
 import net.caramel.sk.modules.locksmith.LocksmithSettings;
 import net.caramel.sk.modules.sentinel.config.SentinelConfig;
+import net.caramel.sk.modules.towns.TownsSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -39,7 +40,8 @@ class ConfigDiagnosticsTest {
 		var sentinel = new ConfigStoreTest.Fake<>("sentinel", "Sentinel", SentinelConfig.FORMAT);
 		var density = new ConfigStoreTest.Fake<OreDensityConfig>("density", "are-you-dense (ayd)", DensitySettings.FORMAT);
 		var items = new ConfigStoreTest.Fake<>("item-manager", "Item Manager", ItemManagerSettings.FORMAT);
-		List<ConfigStoreTest.Fake<?>> modules = List.of(locksmith, sentinel, density, items);
+		var towns = new ConfigStoreTest.Fake<>("towns", "Towns", TownsSettings.FORMAT);
+		List<ConfigStoreTest.Fake<?>> modules = List.of(locksmith, sentinel, density, items, towns);
 		store = ConfigStore.open(config, modules, io);
 		List<ModuleRegistry.Entry> entries = new ArrayList<>();
 		for (ConfigStoreTest.Fake<?> module : modules) {
@@ -92,7 +94,8 @@ class ConfigDiagnosticsTest {
 				"locksmith: enabled", "  running",
 				"sentinel: enabled", "  running",
 				"density: enabled", "  running",
-				"item-manager: enabled", "  running"), status());
+				"item-manager: enabled", "  running",
+				"towns: enabled", "  running"), status());
 	}
 
 	@Test

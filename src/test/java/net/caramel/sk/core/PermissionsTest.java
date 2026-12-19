@@ -73,6 +73,7 @@ class PermissionsTest {
 		assertEquals("sphinx-kit.sentinel.ban", Permissions.SENTINEL_BAN.nodeName());
 		assertEquals("sphinx-kit.density.edit", Permissions.DENSITY_EDIT.nodeName());
 		assertEquals("sphinx-kit.itemmanager.edit", Permissions.ITEMMANAGER_EDIT.nodeName());
+		assertEquals("sphinx-kit.towns.admin", Permissions.TOWNS_ADMIN.nodeName());
 	}
 
 	@Test
