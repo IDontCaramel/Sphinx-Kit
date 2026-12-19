@@ -1,0 +1,17 @@
+{
+	"required": true,
+	"package": "net.caramel.sk.modules.soulbook.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"ItemEntityAccessor",
+		"ItemEntityMixin",
+		"LivingEntityMixin",
+		"ServerGamePacketListenerMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}
