@@ -20,7 +20,8 @@ public enum Permissions {
 	LOCKSMITH_SELL("locksmith.sell", null, 0),
 	SENTINEL_BAN("sentinel.ban", Identifier.fromNamespaceAndPath("sentinel", "command.sban"), 3),
 	DENSITY_EDIT("density.edit", null, 2),
-	ITEMMANAGER_EDIT("itemmanager.edit", null, 2);
+	ITEMMANAGER_EDIT("itemmanager.edit", null, 2),
+	TOWNS_ADMIN("towns.admin", null, 2);
 
 	/** Sentinel's {@code /sentinel reload} node, honored for {@link #ADMIN} checks on that command. */
 	public static final Identifier LEGACY_SENTINEL_RELOAD = Identifier.fromNamespaceAndPath("sentinel", "command.reload");

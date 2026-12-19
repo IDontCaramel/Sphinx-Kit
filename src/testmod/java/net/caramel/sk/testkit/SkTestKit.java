@@ -146,7 +146,8 @@ public final class SkTestKit implements ModInitializer {
 						&& record.get().priceItem() == Items.EMERALD && record.get().priceAmount() == 7, "record " + record);
 			}
 			default -> {
-				if (!ItemManagerScenarios.run(scenario, server, level, spawn, checks)) checks.fail("scenario", "unknown scenario " + scenario);
+				if (!ItemManagerScenarios.run(scenario, server, level, spawn, checks)
+						&& !TownScenarios.run(scenario, server, level, spawn, checks)) checks.fail("scenario", "unknown scenario " + scenario);
 			}
 		}
 	}
