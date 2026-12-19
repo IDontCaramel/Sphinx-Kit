@@ -7,6 +7,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **are-you-dense (ayd)** changes ore generation in new chunks.
 - **Item Manager** sets loot rates, inventory limits and enchanting rules.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
+- **Towns** lets players create towns and manage their members.
 
 Each module can be disabled.
 
@@ -50,9 +51,11 @@ The installable jar is `build/libs/sphinx-kit-<version>.jar`. Run `./gradlew tes
 
 Start the server once to create `config/sphinx-kit/sphinx-kit.toml`. Edit the generated settings, then run `/sphinx-kit reload`. Run `/sphinx-kit status` to check for errors.
 
-Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]`, `[item-manager]` and `[soulbook]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
+Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]`, `[item-manager]`, `[towns]` and `[soulbook]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
 
 For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply the token through the `SENTINEL_TOKEN` environment variable. Use `/sentinel reload` after changing the settings. In Discord, `/sentinel channel`, `/sentinel role` and `/sentinel settings` configure channels and roles.
+
+Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both count the owner. A new town is disbanded if it does not reach `min_players` within 1 hour. The hour keeps running while the server is off. A settings file from an earlier version has no `[towns]` table. The defaults apply until you add one.
 
 ### Commands
 
@@ -70,6 +73,12 @@ For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply th
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
+| `/town create <name>` | Create a town and become its leader |
+| `/town invite <player>` | Invite an online player to your town. They join by clicking the green accept text within 5 minutes |
+| `/town leave` | Leave the town you are in |
+| `/town remove <player>` | Remove a player from your town |
+| `/town disband` | Disband your town, after `/town confirm` |
+| `/town disband <name>` | Disband any town as an operator, after `/town confirm` |
 
 Place a prepared shop chest and open it to stock items and collect payment. Other players open a buying screen.
 
@@ -89,9 +98,9 @@ While the signer is offline or dead, or already cursed, fire throws the book bac
 
 ### Permissions
 
-With no permissions mod, selling is available to everyone, shop administration, ore settings and item rules require operator level 2, timed bans default to level 3, and Sphinx administration defaults to level 4.
+With no permissions mod, selling and towns are available to everyone, shop administration, ore settings, item rules and disbanding any town require operator level 2, timed bans default to level 3, and Sphinx administration defaults to level 4.
 
-With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit` or `sphinx-kit.itemmanager.edit` as needed.
+With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit` or `sphinx-kit.towns.admin` as needed.
 
 ### Updates and backups
 

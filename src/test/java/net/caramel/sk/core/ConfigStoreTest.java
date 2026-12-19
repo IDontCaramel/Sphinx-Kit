@@ -7,6 +7,7 @@ import net.caramel.sk.modules.itemmanager.ItemManagerSettings;
 import net.caramel.sk.modules.itemmanager.ItemRule;
 import net.caramel.sk.modules.locksmith.LocksmithSettings;
 import net.caramel.sk.modules.sentinel.config.SentinelConfig;
+import net.caramel.sk.modules.towns.TownsSettings;
 import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -114,7 +115,8 @@ class ConfigStoreTest {
 		sentinel = new Fake<>("sentinel", "Sentinel", SentinelConfig.FORMAT);
 		density = new Fake<>("density", "are-you-dense (ayd)", DensitySettings.FORMAT);
 		items = new Fake<>("item-manager", "Item Manager", ItemManagerSettings.FORMAT);
-		List<Fake<?>> modules = List.of(locksmith, sentinel, density, items);
+		var towns = new Fake<>("towns", "Towns", TownsSettings.FORMAT);
+		List<Fake<?>> modules = List.of(locksmith, sentinel, density, items, towns);
 		ConfigStore store = ConfigStore.open(config, modules, io);
 		List<ModuleRegistry.Entry> entries = new ArrayList<>();
 		for (Fake<?> module : modules) entries.add(enable(module, store.startupSection(module.id())));
@@ -166,7 +168,7 @@ class ConfigStoreTest {
 		assertEquals("[ores]\n\"minecraft:diamond_ore\" = 0.5\n", Files.readString(config.resolve("are-you-dense.toml")));
 		assertEquals(new LocksmithSettings(12), locksmith.current);
 		assertNull(sentinel.current, "switched off");
-		assertEquals(Map.of("locksmith", true, "sentinel", false, "density", true, "item-manager", true), store.savedSwitches());
+		assertEquals(Map.of("locksmith", true, "sentinel", false, "density", true, "item-manager", true, "towns", true), store.savedSwitches());
 		assertFalse(Files.exists(config.resolve("sphinx-kit/sphinx-kit.toml.tmp")));
 	}
 
@@ -232,7 +234,7 @@ class ConfigStoreTest {
 		assertNull(store.edit("sentinel", section -> List.of(new TomlEdit.Put(List.of("sentinel", "whitelist"), "channel_id", "223456789012345678"))));
 		String edited = Files.readString(file());
 		assertEquals(annotated.replace("\nchannel_id = \"\"", "\nchannel_id = \"223456789012345678\"")
-				+ "\n[item-manager.items.\"minecraft:elytra\"]\nlimit = 1\n", edited);
+				.replace("\n[towns]", "\n[item-manager.items.\"minecraft:elytra\"]\nlimit = 1\n\n[towns]"), edited);
 		assertEquals(1, items.current.rule(Identifier.parse("minecraft:elytra")).limit().getAsInt());
 		assertEquals("223456789012345678", sentinel.current.whitelist.channelId);
 		assertEquals(new LocksmithSettings(100), locksmith.current, "the manual edit waits for a reload");
