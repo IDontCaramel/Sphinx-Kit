@@ -1438,6 +1438,7 @@ def phase_soulbook():
 
     # Keeps mobs from killing the players while they wait.
     server.cmd("difficulty peaceful", r"difficulty")
+    server.testkit(phase, "sb-tall-wall")
     server.testkit(phase, "sb-chase", timeout=300)
     server.testkit(phase, "sb-terrain", timeout=600)
 

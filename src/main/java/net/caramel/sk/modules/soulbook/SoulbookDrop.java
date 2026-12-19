@@ -29,6 +29,11 @@ public final class SoulbookDrop {
 	private static final int DROWN_TICKS = 60;
 	private static final double CHASE_SPEED = 0.1;
 	private static final double CLIMB_SPEED = 0.2;
+	/** Just under 1.5, so the book crosses full blocks but not fences and walls. */
+	private static final double MAX_CLIMB = 1.49;
+	private static final double LOOK_AHEAD = 0.3;
+	/** Moving less than this per tick against an obstacle counts as stuck rather than sliding along it. */
+	private static final double STUCK_SPEED = 0.02;
 	private static final double ARRIVED = 0.5;
 	private static final int FIRST_DETOUR_TICKS = 20;
 	private static final int LONGEST_DETOUR_TICKS = 640;
@@ -49,6 +54,8 @@ public final class SoulbookDrop {
 	private int waterTicks;
 	private boolean hidden;
 	private ChunkPos heldChunk;
+	/** Height the book last stood or floated at, from which climbs are measured. */
+	private double footing;
 	private int detourTicks;
 	private int detourLength;
 	private boolean detourLeft;
@@ -57,6 +64,7 @@ public final class SoulbookDrop {
 	public SoulbookDrop(ItemEntity book, boolean settled) {
 		this.book = book;
 		this.settled = settled;
+		this.footing = book.getY();
 	}
 
 	public boolean isSettled() {
@@ -126,21 +134,40 @@ public final class SoulbookDrop {
 		Vec3 toOwner = horizontal(owner.position().subtract(book.position()));
 		double distance = toOwner.length();
 		Vec3 step = distance < ARRIVED ? Vec3.ZERO : toOwner.scale(CHASE_SPEED / distance);
-		boolean underOverhang = book.horizontalCollision && book.verticalCollision && !book.verticalCollisionBelow;
-		if (underOverhang && detourTicks == 0) startDetour(distance);
+		footing = book.onGround() || book.isInWater() ? book.getY() : Math.min(footing, book.getY());
+		if (detourTicks > 0 && isClear(step, 0)) detourTicks = 0;
+		if (detourTicks == 0 && isStuck(step)) startDetour(distance);
 		if (detourTicks > 0) {
 			detourTicks--;
-			step = detourLeft ? new Vec3(step.z, 0, -step.x) : new Vec3(-step.z, 0, step.x);
+			// Still pushes forward, or the book drifts off the obstacle and takes that for a clear way.
+			step = step.add(detourLeft ? new Vec3(step.z, 0, -step.x) : new Vec3(-step.z, 0, step.x));
 		}
-		double vertical = book.horizontalCollision && !step.equals(Vec3.ZERO) ? CLIMB_SPEED : book.getDeltaMovement().y;
+		double vertical = book.horizontalCollision && canClimb(step) ? CLIMB_SPEED : book.getDeltaMovement().y;
 		book.setDeltaMovement(step.x, vertical, step.z);
 		// Item entities otherwise update clients once a second, which looks jerky.
 		if (book.tickCount % 3 == 0) book.needsSync = true;
 	}
 
+	private boolean isStuck(Vec3 step) {
+		if (!book.horizontalCollision || step.equals(Vec3.ZERO)) return false;
+		boolean underOverhang = book.verticalCollision && !book.verticalCollisionBelow;
+		double moved = Math.hypot(book.getX() - book.xo, book.getZ() - book.zo);
+		return moved < STUCK_SPEED && (underOverhang || !canClimb(step));
+	}
+
+	private boolean canClimb(Vec3 step) {
+		return !step.equals(Vec3.ZERO) && isClear(step, footing + MAX_CLIMB - book.getY());
+	}
+
+	/** Whether the book would fit a little further along {@code step}, raised by {@code height}. */
+	private boolean isClear(Vec3 step, double height) {
+		Vec3 ahead = step.normalize().scale(LOOK_AHEAD);
+		return book.level().noCollision(book, book.getBoundingBox().move(ahead.x, height, ahead.z).deflate(1.0E-7));
+	}
+
 	/**
-	 * Climbing alone gets stuck where something juts out above, such as leaves around a trunk. The book then goes
-	 * sideways for a while, taking turns left and right and going further each time the same obstacle stops it.
+	 * Goes sideways until the way to the owner is clear, for a limited time. Takes turns left and right and goes
+	 * further each time the same obstacle stops the book.
 	 */
 	private void startDetour(double distance) {
 		boolean sameObstacle = detourLength > 0 && Math.abs(distance - detourStartDistance) < 3;

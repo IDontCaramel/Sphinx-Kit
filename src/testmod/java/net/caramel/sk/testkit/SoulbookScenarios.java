@@ -64,6 +64,7 @@ final class SoulbookScenarios {
 			case "sb-water" -> run.water();
 			case "sb-water-offline" -> run.waterOffline();
 			case "sb-chase" -> run.chase();
+			case "sb-tall-wall" -> run.tallWall();
 			case "sb-terrain" -> run.terrain();
 			case "sb-disabled" -> run.disabled();
 			default -> elapsed -> {
@@ -120,8 +121,8 @@ final class SoulbookScenarios {
 	// --- Setup ----------------------------------------------------------------------------------
 
 	/**
-	 * A floating walled strip. Near the start, at positive Z, lie a fire, a lava pool and a water pool. Across the
-	 * whole width further on stand a 1-high wall, a 3-high wall, a tree on the direct line and a river.
+	 * A floating walled strip. Near the start, at positive Z, lie a fire, a lava pool and a water pool. Further
+	 * on stand a 1-high wall, a 3-high wall with a way around it, a tree on the direct line and a river.
 	 */
 	private Watch arena() {
 		fill(0, -3, -HALF_WIDTH - 1, LENGTH, 0, HALF_WIDTH + 1, Blocks.STONE);
@@ -129,9 +130,12 @@ final class SoulbookScenarios {
 		fill(4, 0, 5, 4, 0, 5, Blocks.NETHERRACK);
 		fill(4, 1, 5, 4, 1, 5, Blocks.FIRE);
 		fill(11, 0, 4, 13, 0, 6, Blocks.LAVA);
+		// Light keeps the water from freezing at this height. Ice would push a floating book out.
+		fill(18, -2, 4, 20, -2, 6, Blocks.GLOWSTONE);
+		fill(52, -2, -HALF_WIDTH, 57, -2, HALF_WIDTH, Blocks.GLOWSTONE);
 		fill(18, -1, 4, 20, 0, 6, Blocks.WATER);
 		fill(26, 1, -HALF_WIDTH - 1, 26, 1, HALF_WIDTH + 1, Blocks.STONE);
-		fill(32, 1, -HALF_WIDTH - 1, 32, 3, HALF_WIDTH + 1, Blocks.STONE);
+		fill(32, 1, -HALF_WIDTH - 1, 32, 3, 3, Blocks.STONE);
 		fill(40, 3, -2, 44, 4, 2, Blocks.GLASS);
 		fill(42, 1, 0, 42, 4, 0, Blocks.OAK_LOG);
 		fill(52, -1, -HALF_WIDTH, 57, 0, HALF_WIDTH, Blocks.WATER);
@@ -254,6 +258,31 @@ final class SoulbookScenarios {
 
 	private Watch chase() {
 		return follow(Vec3.atBottomCenterOf(base.offset(2, 1, 0)), Vec3.atBottomCenterOf(base.offset(LENGTH - 2, 1, 0)), 2400, "the arena's walls, tree and river");
+	}
+
+	/** Encloses the book in a wall exactly 1.5 blocks high, the lowest one it must not cross. */
+	private Watch tallWall() {
+		fill(62, 1, -2, 66, 1, 2, Blocks.STONE);
+		fill(62, 2, -2, 66, 2, 2, Blocks.STONE_SLAB);
+		fill(63, 1, -1, 65, 2, 1, Blocks.AIR);
+		moveTo(thrower(), Vec3.atBottomCenterOf(base.offset(60, 1, 6)));
+		moveTo(soul(), Vec3.atBottomCenterOf(base.offset(72, 1, 0)));
+		Vec3 inside = Vec3.atBottomCenterOf(base.offset(64, 1, 0));
+		ItemEntity[] book = new ItemEntity[1];
+		double[] furthest = new double[2];
+		return elapsed -> {
+			if (elapsed == 60) book[0] = throwAt(inside);
+			if (elapsed <= 60) return false;
+			Vec3 moved = book[0].position().subtract(inside);
+			furthest[0] = Math.max(furthest[0], Math.max(Math.abs(moved.x), Math.abs(moved.z)));
+			furthest[1] = Math.max(furthest[1], moved.y);
+			if (elapsed < 660) return false;
+			checks.check("a wall 1.5 blocks high stops the book", book[0].isAlive() && furthest[0] > 1 && furthest[0] < 1.5 && furthest[1] < 0.5,
+					"alive " + book[0].isAlive() + ", went " + furthest[0] + " sideways and " + furthest[1] + " up");
+			book[0].discard();
+			fill(62, 1, -2, 66, 2, 2, Blocks.AIR);
+			return true;
+		};
 	}
 
 	/** Natural ground, with whatever trees, slopes and water the fixed seed put there. */

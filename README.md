@@ -81,7 +81,7 @@ Sign a book and quill with the title `soulbook`, or rename a signed book to `sou
 
 - **Fire or lava** burns the signer until they die.
 - **Water** drowns the signer until they die. The book must stay in the water for 3 seconds.
-- **The ground** makes the book move slowly towards the signer.
+- **The ground** makes the book move slowly towards the signer. It climbs obstacles less than 1.5 blocks high and looks for a way around taller ones.
 
 A curse continues after a logout or a server restart. The signer cannot heal while it lasts. It waits while they are in creative or spectator mode, and any death ends it.
 
