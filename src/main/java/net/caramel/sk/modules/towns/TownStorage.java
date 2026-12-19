@@ -109,10 +109,13 @@ public final class TownStorage extends SavedData {
 
 	/** Removes by stored name, so it works for players who are offline. */
 	RemoveResult remove(Town town, String playerName) {
-		Optional<UUID> member = town.findMember(playerName);
-		if (member.isEmpty()) return RemoveResult.NOT_A_MEMBER;
-		if (member.get().equals(town.owner())) return RemoveResult.IS_OWNER;
-		town.removeMember(member.get());
+		return town.findMember(playerName).map(member -> remove(town, member)).orElse(RemoveResult.NOT_A_MEMBER);
+	}
+
+	/** Removes a player who is in {@code town}. */
+	RemoveResult remove(Town town, UUID member) {
+		if (member.equals(town.owner())) return RemoveResult.IS_OWNER;
+		town.removeMember(member);
 		setDirty();
 		return RemoveResult.REMOVED;
 	}

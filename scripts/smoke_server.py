@@ -1313,19 +1313,24 @@ def phase_towns():
     for name in ("Buyer", "Pat"):
         server.cmd(f"whitelist add {name}", rf"Added {name} to the whitelist")
 
-    def told(conn, text):
-        while text.encode() not in conn.read()[1].getvalue():
-            pass
+    def told(conn, *texts):
+        """Waits for one packet that holds every text."""
+        while True:
+            packet = conn.read()[1].getvalue()
+            if all(text.encode() in packet for text in texts):
+                return
 
     def play(buyer, pat):
         server.wait_for(r"Pat joined the game")
         server.testkit(phase, "towns-play")
-        told(buyer, "You were added to the town Alpha.")
-        for text in ("You were added to the town Alpha.", "You were removed from the town Alpha.", "The town Gamma was disbanded."):
+        for conn in (buyer, pat):
+            told(conn, "Owner invited you to the town Alpha.", "[Accept]", "green", "/town accept Alpha")
+        record(phase, "invited players get a green accept text that runs the command", True)
+        for text in ("You were removed from the town Alpha.", "The town Gamma was disbanded."):
             told(pat, text)
         record(phase, "affected players are told", True)
 
-    # /town add takes online players only, so Buyer and Pat stay connected while the scenario runs.
+    # /town invite takes online players only, so Buyer and Pat stay connected while the scenario runs.
     started = int(time.time() * 1000)
     vanilla_join(server.port, "Buyer", lambda buyer: vanilla_join(server.port, "Pat", lambda pat: play(buyer, pat)))
     finished = int(time.time() * 1000)

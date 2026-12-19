@@ -177,6 +177,15 @@ class TownStorageTest {
 		assertEquals(Optional.empty(), TownStorage.CODEC.parse(JsonOps.INSTANCE, saved).resultOrPartial());
 	}
 
+	@Test
+	void membersCanLeaveButTheOwnerCannot() {
+		Town town = established();
+		assertEquals(RemoveResult.REMOVED, storage.remove(town, ALEX));
+		assertEquals(Map.of(OWNER, "Owner", PAT, "Pat"), town.members());
+		assertEquals(RemoveResult.IS_OWNER, storage.remove(town, OWNER));
+		assertEquals(CreateResult.CREATED, storage.create("Beta", ALEX, "Alex", NOW, DEFAULTS));
+	}
+
 	private JsonElement save() {
 		return TownStorage.CODEC.encodeStart(JsonOps.INSTANCE, storage).getOrThrow();
 	}

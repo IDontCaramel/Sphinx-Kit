@@ -13,7 +13,7 @@ import net.minecraft.server.permissions.LevelBasedPermissionSet;
 import java.util.Optional;
 import java.util.Set;
 
-/** Town checks through the real commands. {@code /town add} needs Buyer and Pat to be connected, which the smoke script does. */
+/** Town checks through the real commands. {@code /town invite} needs Buyer and Pat to be connected, which the smoke script does. */
 final class TownScenarios {
 	private final MinecraftServer server;
 	private final Checks checks;
@@ -48,21 +48,40 @@ final class TownScenarios {
 		run(owner, "town create Alpha");
 		checks.check("a player without operator rights creates a town", members("Alpha").equals(Set.of("Owner")) && forming("Alpha"), state("Alpha", owner));
 		checks.check("the creator is told what the town still needs", owner.messages.contains(
-				"Created the town Alpha. You are its leader. Add 2 more players within 1 hour or it will be disbanded."), owner.messages.toString());
+				"Created the town Alpha. You are its leader. 2 more players have to join within 1 hour or it will be disbanded. Use /town invite."), owner.messages.toString());
 		run(miner, "town create " + "x".repeat(33));
 		checks.check("a name over 32 characters is refused", town("x".repeat(33)).isEmpty(), miner.messages.toString());
 
-		run(owner, "town add Buyer");
-		checks.check("the owner adds an online player", members("Alpha").equals(Set.of("Owner", "Buyer")) && forming("Alpha"), state("Alpha", owner));
-		run(buyer, "town add Pat");
-		checks.check("a member who is not the owner cannot add", members("Alpha").equals(Set.of("Owner", "Buyer")), state("Alpha", buyer));
-		run(owner, "town add Pat");
+		run(buyer, "town accept Alpha");
+		checks.check("nobody joins without an invitation", members("Alpha").equals(Set.of("Owner")), state("Alpha", buyer));
+		run(owner, "town invite Buyer");
+		checks.check("an invited player is not in the town yet", members("Alpha").equals(Set.of("Owner")), state("Alpha", owner));
+		run(miner, "town accept Alpha");
+		checks.check("someone else cannot accept the invitation", members("Alpha").equals(Set.of("Owner")), state("Alpha", miner));
+		run(owner, "town invite Buyer");
+		checks.check("a second invitation waits for the first", owner.messages.contains("Buyer already has an open invitation to Alpha."), owner.messages.toString());
+		run(buyer, "town accept Alpha");
+		checks.check("the invited player joins by accepting", members("Alpha").equals(Set.of("Owner", "Buyer")) && forming("Alpha"), state("Alpha", owner));
+		run(buyer, "town invite Pat");
+		run(pat, "town accept Alpha");
+		checks.check("a member who is not the owner cannot invite", members("Alpha").equals(Set.of("Owner", "Buyer")), state("Alpha", buyer));
+		run(owner, "town invite Pat");
+		run(pat, "town accept Alpha");
 		checks.check("the third player establishes the town", members("Alpha").equals(Set.of("Owner", "Buyer", "Pat")) && !forming("Alpha"), state("Alpha", owner));
 		run(buyer, "town remove Pat");
 		checks.check("a member who is not the owner cannot remove", members("Alpha").contains("Pat"), state("Alpha", buyer));
 		run(owner, "town remove Owner");
 		checks.check("the owner is sent to /town disband", members("Alpha").contains("Owner")
 				&& owner.messages.contains("You cannot remove yourself. Use /town disband to disband the town."), owner.messages.toString());
+		run(owner, "town leave");
+		checks.check("the owner cannot leave", members("Alpha").contains("Owner"), state("Alpha", owner));
+		run(pat, "town leave");
+		checks.check("a member leaves and the hour stays over", members("Alpha").equals(Set.of("Owner", "Buyer")) && !forming("Alpha"), state("Alpha", pat));
+		run(pat, "town accept Alpha");
+		checks.check("an invitation works once", !members("Alpha").contains("Pat"), state("Alpha", pat));
+		run(owner, "town invite Pat");
+		run(pat, "town accept alpha");
+		checks.check("a player who left can be invited back", members("Alpha").contains("Pat"), state("Alpha", pat));
 		run(owner, "town remove pat");
 		checks.check("the owner removes a member and the hour stays over", members("Alpha").equals(Set.of("Owner", "Buyer")) && !forming("Alpha"), state("Alpha", owner));
 

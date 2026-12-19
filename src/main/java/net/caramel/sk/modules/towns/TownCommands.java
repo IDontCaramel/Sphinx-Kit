@@ -5,6 +5,7 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.caramel.sk.core.Permissions;
+import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityArgument;
 import net.minecraft.commands.suggestions.SuggestionContext;
@@ -27,7 +28,7 @@ import static net.minecraft.commands.Commands.literal;
 import static net.minecraft.commands.arguments.StringArgument.getString;
 import static net.minecraft.commands.arguments.StringArgument.word;
 
-/** {@code /town create|disband|confirm|add|remove}. */
+/** {@code /town create|disband|confirm|invite|accept|leave|remove}. */
 final class TownCommands {
 	private static final int MAX_NAME_LENGTH = 32;
 	private static final long CONFIRM_MILLIS = 30_000;
@@ -43,6 +44,7 @@ final class TownCommands {
 
 	/** Disbands waiting for /town confirm, by player. The console and command blocks share {@link Util#NIL_UUID}. */
 	private static final Map<UUID, PendingDisband> PENDING = new HashMap<>();
+	private static final TownInvites INVITES = new TownInvites();
 
 	private TownCommands() {
 	}
@@ -60,9 +62,14 @@ final class TownCommands {
 								.executes(TownCommands::disbandNamed)))
 				.then(literal("confirm")
 						.executes(TownCommands::confirm))
-				.then(literal("add")
+				.then(literal("invite")
 						.then(argument("player", EntityArgument.player())
-								.executes(TownCommands::add)))
+								.executes(TownCommands::invite)))
+				.then(literal("accept")
+						.then(argument("name", word())
+								.executes(TownCommands::accept)))
+				.then(literal("leave")
+						.executes(TownCommands::leave))
 				.then(literal("remove")
 						.then(argument("player", word())
 								.suggests(REMOVABLE_MEMBERS)
@@ -71,6 +78,7 @@ final class TownCommands {
 
 	static void clearPending() {
 		PENDING.clear();
+		INVITES.clear();
 	}
 
 	private static int create(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -86,7 +94,7 @@ final class TownCommands {
 			case CREATED -> {
 				int needed = settings.minPlayers() - 1;
 				yield succeed(source, "Created the town " + name + ". You are its leader." + (needed == 0 ? ""
-						: " Add " + needed + " more " + (needed == 1 ? "player" : "players") + " within 1 hour or it will be disbanded."));
+						: " " + needed + " more " + (needed == 1 ? "player has" : "players have") + " to join within 1 hour or it will be disbanded. Use /town invite."));
 			}
 		};
 	}
@@ -130,22 +138,60 @@ final class TownCommands {
 		return succeed(source, "Disbanded " + town.name() + ".");
 	}
 
-	private static int add(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+	private static int invite(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		CommandSourceStack source = context.getSource();
 		Optional<Town> own = ownTown(source);
 		if (own.isEmpty()) return notAnOwner(source);
 		Town town = own.get();
 		ServerPlayer player = EntityArgument.getPlayer(context, "player");
 		String name = player.getGameProfile().name();
+		if (TownStorage.get(source.getServer()).byMember(player.getUUID()).isPresent()) return fail(source, name + " is already in a town.");
+		int maxPlayers = TownsModule.settings().maxPlayers();
+		if (town.members().size() >= maxPlayers) return full(source, town, maxPlayers);
+		if (!INVITES.invite(player.getUUID(), town, System.currentTimeMillis())) {
+			return fail(source, name + " already has an open invitation to " + town.name() + ".");
+		}
+		String command = "/town accept " + town.name();
+		player.sendSystemMessage(Component.literal(source.getTextName() + " invited you to the town " + town.name() + ". ")
+				.append(Component.literal("[Accept]").withStyle(style -> style.withColor(ChatFormatting.GREEN)
+						.withClickEvent(new ClickEvent.RunCommand(command))))
+				.append(" The invitation is valid for " + TownInvites.VALID_MINUTES + " minutes."));
+		return succeed(source, "Invited " + name + " to " + town.name() + ".");
+	}
+
+	private static int accept(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+		CommandSourceStack source = context.getSource();
+		ServerPlayer player = source.getPlayerOrException();
+		String townName = getString(context, "name");
+		TownStorage storage = TownStorage.get(source.getServer());
+		Optional<Town> invited = storage.byName(townName)
+				.filter(town -> INVITES.take(player.getUUID(), town, System.currentTimeMillis()));
+		if (invited.isEmpty()) return fail(source, "You have no open invitation to " + townName + ".");
+		Town town = invited.get();
+		String name = player.getGameProfile().name();
 		TownsSettings settings = TownsModule.settings();
-		return switch (TownStorage.get(source.getServer()).add(town, player.getUUID(), name, settings)) {
-			case ALREADY_IN_TOWN -> fail(source, name + " is already in a town.");
-			case FULL -> fail(source, town.name() + " is full. A town can have at most " + settings.maxPlayers() + " players.");
+		return switch (storage.add(town, player.getUUID(), name, settings)) {
+			case ALREADY_IN_TOWN -> fail(source, "You are already in a town.");
+			case FULL -> full(source, town, settings.maxPlayers());
 			case ADDED -> {
-				TownsModule.tell(source.getServer(), player.getUUID(), "You were added to the town " + town.name() + ".");
-				yield succeed(source, "Added " + name + " to " + town.name() + ".");
+				TownsModule.tell(source.getServer(), town.owner(), name + " joined " + town.name() + ".");
+				yield succeed(source, "You joined the town " + town.name() + ".");
 			}
 		};
+	}
+
+	private static int leave(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+		CommandSourceStack source = context.getSource();
+		ServerPlayer player = source.getPlayerOrException();
+		TownStorage storage = TownStorage.get(source.getServer());
+		Optional<Town> current = storage.byMember(player.getUUID());
+		if (current.isEmpty()) return fail(source, "You are not in a town.");
+		Town town = current.get();
+		if (storage.remove(town, player.getUUID()) == TownStorage.RemoveResult.IS_OWNER) {
+			return fail(source, "You own " + town.name() + ". Use /town disband to disband it.");
+		}
+		TownsModule.tell(source.getServer(), town.owner(), player.getGameProfile().name() + " left " + town.name() + ".");
+		return succeed(source, "You left the town " + town.name() + ".");
 	}
 
 	private static int remove(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
@@ -180,6 +226,10 @@ final class TownCommands {
 	private static UUID callerId(CommandSourceStack source) {
 		ServerPlayer player = source.getPlayer();
 		return player == null ? Util.NIL_UUID : player.getUUID();
+	}
+
+	private static int full(CommandSourceStack source, Town town, int maxPlayers) {
+		return fail(source, town.name() + " is full. A town can have at most " + maxPlayers + " players.");
 	}
 
 	private static int notAnOwner(CommandSourceStack source) {

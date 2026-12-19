@@ -73,7 +73,8 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
 | `/town create <name>` | Create a town and become its leader |
-| `/town add <player>` | Add an online player to your town |
+| `/town invite <player>` | Invite an online player to your town. They join by clicking the green accept text within 5 minutes |
+| `/town leave` | Leave the town you are in |
 | `/town remove <player>` | Remove a player from your town |
 | `/town disband` | Disband your town, after `/town confirm` |
 | `/town disband <name>` | Disband any town as an operator, after `/town confirm` |
