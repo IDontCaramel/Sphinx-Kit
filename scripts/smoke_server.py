@@ -1073,7 +1073,7 @@ def phase_upgrade_split():
     expect(phase, "stale module files stay unchanged and no new ones appear",
            all(sha(server.path(p)) == h for p, h in originals.items() if p != "config/sphinx-kit/sphinx-kit.toml")
            and server.split_files() == ["density.toml", "item-manager.toml", "locksmith.toml", "sentinel.toml"], str(server.split_files()))
-    expect(phase, "the backup is written once", sorted(p.name for p in sphinx-kit.glob("*.bak")) == ["sphinx-kit.toml.switches.bak"])
+    expect(phase, "the backup is written once", sorted(p.name for p in sk.glob("*.bak")) == ["sphinx-kit.toml.switches.bak"])
     expect(phase, "split upgrade keeps bans and links", {r[1] for r in db_rows(server, "bans")} == {"Alex"} and len(db_rows(server, "links")) == 1)
 
 
