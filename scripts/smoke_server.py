@@ -3,7 +3,7 @@
 
 Usage: python3 scripts/smoke_server.py --accept-eula [phase ...]
 
-Phases: core density locksmith sentinel upgrade luckperms item-manager towns soulbook status release (default: all, in that order).
+Phases: core density locksmith sentinel upgrade luckperms item-manager towns soulbook lockout status release (default: all, in that order).
 
 Requires Java 25+ (JAVA_HOME), Python 3.11+, and network access for the first run, which downloads
 the Fabric server launcher, Fabric API and LuckPerms into build/smoke/cache. Every server runs in
@@ -166,12 +166,12 @@ class Server:
             f"simulation-distance=2\nspawn-chunk-radius=0\nlevel-seed={SEED}\nmax-tick-time=0\n"
             "network-compression-threshold=-1\nsync-chunk-writes=true\nenforce-secure-profile=false\n")
 
-    def modules(self, locksmith=True, sentinel=True, density=True, item_manager=None, towns=None, soulbook=None, legacy=False):
+    def modules(self, locksmith=True, sentinel=True, density=True, item_manager=None, towns=None, soulbook=None, lockout=None, legacy=False):
         """Sets each module's enabled switch in sphinx-kit.toml, keeping its other settings.
 
         legacy=True writes the old switches-only file instead, for upgrade tests. Modules
         left at None are on, and have no switch in that file."""
-        switches = {"locksmith": locksmith, "sentinel": sentinel, "density": density, "item-manager": item_manager, "towns": towns, "soulbook": soulbook}
+        switches = {"locksmith": locksmith, "sentinel": sentinel, "density": density, "item-manager": item_manager, "towns": towns, "soulbook": soulbook, "lockout": lockout}
         if legacy:
             text = "[modules]\n" + "".join(f"{k} = {str(v).lower()}\n" for k, v in switches.items() if v is not None)
             self.settings_file.write_text(text)
@@ -753,7 +753,7 @@ def phase_core():
     (WORK / "generated-sphinx-kit.toml").write_text(generated)
     settings = fresh.settings()
     expect(phase, "a fresh install generates one file with every module on",
-           [m for m in settings] == ["locksmith", "sentinel", "density", "item-manager", "towns", "soulbook"]
+           [m for m in settings] == ["locksmith", "sentinel", "density", "item-manager", "towns", "soulbook", "lockout"]
            and all(settings[m]["enabled"] for m in settings), str(settings))
     expect(phase, "the generated file holds every current setting and no comments",
            "#" not in generated and settings["locksmith"]["default_spawn_radius"] == 100
@@ -762,19 +762,19 @@ def phase_core():
            and settings["density"] == {"enabled": True, "ores": {}}
            and settings["item-manager"] == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True}
            and settings["towns"] == {"enabled": True, "min_players": 3, "max_players": 10}
-           and settings["soulbook"] == {"enabled": True}, generated)
+           and settings["soulbook"] == {"enabled": True} and settings["lockout"] == {"enabled": True}, generated)
     expect(phase, "a fresh install writes no other settings files", fresh.split_files() == [], str(fresh.split_files()))
     fresh.clean_shutdown(phase, "fresh install")
 
-    server = Server("core", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)).start()
+    server = Server("core", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)).start()
     expect(phase, "every module reports disabled at startup",
-           all(re.search(rf"Module {m} is disabled", server.log) for m in ("locksmith", "sentinel", "density", "item-manager", "towns", "soulbook")))
-    for module in ("locksmith", "sentinel", "density", "item-manager", "towns", "soulbook"):
+           all(re.search(rf"Module {m} is disabled", server.log) for m in ("locksmith", "sentinel", "density", "item-manager", "towns", "soulbook", "lockout")))
+    for module in ("locksmith", "sentinel", "density", "item-manager", "towns", "soulbook", "lockout"):
         server.cmd("sphinx-kit modules", rf"{module}: disabled")
     record(phase, "/sphinx-kit modules lists disabled modules", True)
     server.cmd("sphinx-kit", r"Sphinx Kit " + re.escape(PROPS["version"]))
     server.cmd("sphinx-kit status", r"density: disabled")
-    for command in ("ls sell 1 minecraft:dirt", "ayd list", "sban Steve 1 test", "sentinel reload", "im rates diamond 2", "town create x"):
+    for command in ("ls sell 1 minecraft:dirt", "ayd list", "sban Steve 1 test", "sentinel reload", "im rates diamond 2", "town create x", "lockout logs"):
         server.cmd(command, r"Unknown or incomplete command|Incorrect argument")
     record(phase, "disabled modules register no commands", True)
     expect(phase, "density leaves world generation alone", "ore families" not in server.log)
@@ -782,7 +782,7 @@ def phase_core():
     expect(phase, "disabled modules write no settings files", server.split_files() == [], str(server.split_files()))
 
     # A change to the module switches waits for a restart.
-    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)
     server.cmd("sphinx-kit reload", r"sphinx-kit.toml: ok")
     server.cmd("sphinx-kit modules", r"locksmith: disabled \(enabled after restart\)")
     record(phase, "switch changes are reported as pending restart", True)
@@ -830,11 +830,11 @@ def phase_density():
     phase = "density"
     counts = {}
 
-    vanilla = Server("density", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)).start()
+    vanilla = Server("density", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)).start()
     counts["disabled"] = ore_count(vanilla)
     vanilla.clean_shutdown(phase, "density disabled")
 
-    server = Server("density", modules=dict(locksmith=False, sentinel=False, density=True, item_manager=False, towns=False, soulbook=False))
+    server = Server("density", modules=dict(locksmith=False, sentinel=False, density=True, item_manager=False, towns=False, soulbook=False, lockout=False))
     server.start()
     expect(phase, "default config generates no overrides",
            re.search(r"discovered [1-9]\d* ore families and generated 0 placed feature overrides", server.log))
@@ -892,7 +892,7 @@ def phase_density():
     expect(phase, "0.5 places roughly half", 0.3 * base < counts["reduced"] < 0.7 * base, str(counts))
     expect(phase, "2.5 places roughly 2.5 times as much", 1.9 * base < counts["increased"] < 3.1 * base, str(counts))
 
-    vanilla_again = Server("density", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)).start()
+    vanilla_again = Server("density", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)).start()
     counts["disabled_after"] = ore_count(vanilla_again)
     vanilla_again.clean_shutdown(phase, "density disabled again")
     expect(phase, "disabling density restores vanilla generation", counts["disabled_after"] == base, str(counts))
@@ -900,7 +900,7 @@ def phase_density():
 
 def phase_locksmith():
     phase = "locksmith"
-    server = Server("locksmith", modules=dict(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False))
+    server = Server("locksmith", modules=dict(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False))
     write_usercache(server, ["Owner", "Buyer"])
     server.start()
     server.cmd("sphinx-kit status", r"spawn radius: 100")
@@ -923,13 +923,13 @@ def phase_locksmith():
     server.set_table("locksmith", {"default_spawn_radius": 100})
     server.clean_shutdown(phase, "locksmith restart")
 
-    server.modules(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)
+    server.modules(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)
     server.start()
     server.testkit(phase, "disabled")
     server.clean_shutdown(phase, "locksmith disabled")
 
     # A Locksmith that fails to start must still keep shop chests closed.
-    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)
     server.set_table("locksmith", {"default_spawn_radius": -1})
     server.start()
     server.cmd("sphinx-kit modules", r"locksmith: failed")
@@ -937,7 +937,7 @@ def phase_locksmith():
     server.set_table("locksmith", {"default_spawn_radius": 100})
     server.clean_shutdown(phase, "locksmith failed to start")
 
-    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)
     server.start()
     server.cmd("ls region list", r"Region enforcement: false")
     server.cmd("ls region list", r"Spawn radius: 64")
@@ -949,7 +949,7 @@ def phase_locksmith():
 
 def phase_sentinel():
     phase = "sentinel"
-    server = Server("sentinel", modules=dict(locksmith=False, sentinel=True, density=False, item_manager=False, towns=False, soulbook=False))
+    server = Server("sentinel", modules=dict(locksmith=False, sentinel=True, density=False, item_manager=False, towns=False, soulbook=False, lockout=False))
     write_sentinel_fixture(server)
     server.set_table("sentinel", sentinel_settings())
     # The environment token overrides the file's token while running and must never be written or logged.
@@ -1030,7 +1030,7 @@ def phase_upgrade():
     server.start()
     settings = server.settings()
     expect(phase, "sphinx-kit.toml created with every module on",
-           {m: settings[m]["enabled"] for m in settings} == {"locksmith": True, "sentinel": True, "density": True, "item-manager": True, "towns": True, "soulbook": True})
+           {m: settings[m]["enabled"] for m in settings} == {"locksmith": True, "sentinel": True, "density": True, "item-manager": True, "towns": True, "soulbook": True, "lockout": True})
     expect(phase, "Sentinel settings imported", settings["sentinel"]["permissions"]["sban_level"] == 2
            and settings["sentinel"]["discord"]["guild_id"] == "123456789012345678", str(settings["sentinel"]))
     expect(phase, "Are You Dense settings imported", settings["density"]["ores"]
@@ -1174,7 +1174,7 @@ def phase_luckperms():
     expect(phase, "defaults without grants match vanilla levels", defaults == {
         "sphinx-kit.admin": "false", "sphinx-kit.locksmith.admin": "false", "sphinx-kit.locksmith.sell": "true",
         "sphinx-kit.sentinel.ban": "false", "sphinx-kit.density.edit": "false", "sphinx-kit.itemmanager.edit": "false",
-        "sphinx-kit.towns.admin": "false"}, str(defaults))
+        "sphinx-kit.towns.admin": "false", "sphinx-kit.lockout.admin": "false"}, str(defaults))
     server.cmd(f"lp user {owner} permission set sentinel.command.sban true", r"Set sentinel\.command\.sban to true")
     time.sleep(1)
     expect(phase, "old Sentinel grant allows /sban", perms()["sphinx-kit.sentinel.ban"] == "true")
@@ -1343,7 +1343,7 @@ def phase_item_manager():
     PERF["no rules"] = perf_lines(server.testkit(phase, "im-perf", timeout=600))
     PERF["load no rules"] = load_p95(server, phase, "load no rules")
     server.clean_shutdown(phase, "no rules")
-    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)
+    server.modules(locksmith=True, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)
     server.start()
     server.cmd("sphinx-kit modules", r"item-manager: disabled")
     server.cmd("im rates diamond 2", r"Unknown or incomplete command|Incorrect argument")
@@ -1461,7 +1461,7 @@ def phase_soulbook():
     record(phase, "an offline signer is never cursed", True)
     server.clean_shutdown(phase, "module on")
 
-    server.modules(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False)
+    server.modules(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False)
     server.start()
     server.cmd("sphinx-kit modules", r"soulbook: disabled")
     soul, thrower = Client(server, "Soul"), Client(server, "Thrower")
@@ -1470,9 +1470,91 @@ def phase_soulbook():
     server.clean_shutdown(phase, "module off")
 
 
+def phase_lockout():
+    phase = "lockout"
+    server = Server(phase, modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False,
+                                        towns=False, soulbook=False, lockout=True), testkit=False)
+    write_usercache(server, ["Traveler"])
+    log = server.path("world/data/sphinx-kit/lockout_logs")
+
+    def dimension(expected):
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            current = server.cmd("data get entity Traveler Dimension", r'entity data: "minecraft:(\w+)"', 15)
+            if current.group(1) == expected:
+                return
+            time.sleep(0.2)
+        raise AssertionError(f"Traveler did not reach {expected}")
+
+    def portal(block):
+        server.cmd(f"execute at Traveler run setblock ~ ~ ~ {block}", r"Changed the block")
+
+    def denied(block, origin, destination):
+        portal(block)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if log.exists() and log.read_text().endswith(f" Traveler -> minecraft:{destination}\n"):
+                break
+            time.sleep(0.1)
+        dimension(origin)
+        expect(phase, f"{block} from {origin} to {destination} blocked and logged",
+               log.exists() and log.read_text().endswith(f" Traveler -> minecraft:{destination}\n"))
+        portal("air")
+        time.sleep(0.8)  # Vanilla's ten-tick portal cooldown.
+
+    server.start()
+    try:
+        server.cmd("whitelist add Traveler", "Added Traveler")
+        server.cmd("lockout logs", "No blocked portal attempts")
+        player = Client(server, "Traveler")
+        server.cmd("gamemode creative Traveler", "Creative Mode")
+        server.cmd("tp Traveler 0.5 200 0.5", "Teleported Traveler")
+        server.cmd("lockout lock nether", "the_nether is now locked")
+        server.cmd("lockout lock nether", "the_nether is already locked")
+        denied("nether_portal", "overworld", "the_nether")
+        server.cmd("lockout whitelist add Traveler", "can now bypass")
+        player.leave(server)
+    finally:
+        server.clean_shutdown(phase, "locks saved")
+
+    server.start()
+    try:
+        server.cmd("lockout", "Locked dimensions: nether. Whitelisted players: 1")
+        server.cmd("lockout logs", r"T\d\d:\d\d:\d\dZ Traveler -> minecraft:the_nether")
+        player = Client(server, "Traveler")
+        portal("nether_portal")
+        dimension("the_nether")
+        record(phase, "a whitelisted player crosses a locked portal after restart", True)
+        server.cmd("lockout whitelist remove Traveler", "can no longer bypass")
+        server.cmd("execute at Traveler run tp Traveler 0.5 150 0.5", "Teleported Traveler")
+        server.cmd("lockout lock overworld", "overworld is now locked")
+        time.sleep(0.8)
+        denied("nether_portal", "the_nether", "overworld")
+        server.cmd("lockout unlock overworld", "overworld is now unlocked")
+        portal("nether_portal")
+        dimension("overworld")
+        record(phase, "a player can leave a locked Nether after the Overworld is unlocked", True)
+        server.cmd("tp Traveler 4.5 200 0.5", "Teleported Traveler")
+        server.cmd("lockout lock end", "the_end is now locked")
+        time.sleep(0.8)
+        denied("end_portal", "overworld", "the_end")
+        server.cmd("execute in minecraft:the_end run tp Traveler 0.5 150 0.5", "Teleported Traveler")
+        server.cmd("lockout lock overworld", "overworld is now locked")
+        time.sleep(0.8)
+        denied("end_portal", "the_end", "overworld")
+        server.cmd("lockout logs", "Traveler -> minecraft:overworld")
+        server.wait_for("Traveler -> minecraft:the_end")
+        server.wait_for("Traveler -> minecraft:overworld")
+        server.wait_for("Traveler -> minecraft:the_nether")
+        expect(phase, "only denied attempts are logged, once each, and shown newest first", len(log.read_text().splitlines()) == 4)
+        player.leave(server)
+    finally:
+        server.clean_shutdown(phase, "lockout after restart")
+
+
 def phase_towns():
     phase = "towns"
-    server = Server("towns", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=True, soulbook=False))
+    server = Server("towns", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=True, soulbook=False, lockout=False))
     towns_file = server.path("world/data/sphinx-kit/towns.dat")
     write_usercache(server, ["Buyer", "Pat"])
     server.start()
@@ -1684,7 +1766,7 @@ def phase_release():
     server.set_table("item-manager", {"count_bundle_contents": True, "count_shulker_contents": True, "items": RELEASE_RULES})
     server.start(jvm=["-Dsphinx-kit.trace-settings-io=true"])
     trace_settings_io(server, phase)
-    for module in ("locksmith", "sentinel", "density"):
+    for module in ("locksmith", "sentinel", "density", "item-manager", "towns", "soulbook", "lockout"):
         server.cmd("sphinx-kit modules", rf"{module}: enabled")
     record(phase, "all modules enabled together", True)
     server.testkit(phase, "create")
@@ -1702,7 +1784,7 @@ def phase_release():
         raise
     server.clean_shutdown(phase, "all modules together")
 
-    vanilla = Server("release-vanilla", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False), testkit=False)
+    vanilla = Server("release-vanilla", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=False, soulbook=False, lockout=False), testkit=False)
     write_usercache(vanilla, ["VanillaBot"])
     vanilla.start()
     vanilla.cmd("whitelist add VanillaBot", r"Added VanillaBot to the whitelist")
@@ -1711,7 +1793,7 @@ def phase_release():
     record(phase, "vanilla client joins with every module off", True)
     vanilla.clean_shutdown(phase, "all modules off")
 
-    alone = Server("release-item-manager", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=True, towns=False, soulbook=False), testkit=False)
+    alone = Server("release-item-manager", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=True, towns=False, soulbook=False, lockout=False), testkit=False)
     write_usercache(alone, ["VanillaBot"])
     alone.start()
     alone.cmd("sphinx-kit modules", r"item-manager: enabled")
@@ -1749,7 +1831,8 @@ def phase_release():
 
 
 PHASES = {"core": phase_core, "density": phase_density, "locksmith": phase_locksmith, "sentinel": phase_sentinel,
-          "upgrade": phase_upgrade, "luckperms": phase_luckperms, "item-manager": phase_item_manager, "towns": phase_towns, "soulbook": phase_soulbook, "status": phase_status,
+          "upgrade": phase_upgrade, "luckperms": phase_luckperms, "item-manager": phase_item_manager, "towns": phase_towns, "soulbook": phase_soulbook,
+          "lockout": phase_lockout, "status": phase_status,
           "release": phase_release}
 
 

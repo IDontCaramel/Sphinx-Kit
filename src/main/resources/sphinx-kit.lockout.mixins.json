@@ -1,0 +1,15 @@
+{
+	"required": true,
+	"package": "net.caramel.sk.modules.lockout.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"EndPortalBlockMixin",
+		"NetherPortalBlockMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

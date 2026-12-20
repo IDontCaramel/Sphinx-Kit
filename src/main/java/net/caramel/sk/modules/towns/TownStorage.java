@@ -1,10 +1,8 @@
 package net.caramel.sk.modules.towns;
 
-import com.mojang.datafixers.util.Pair;
 import com.mojang.serialization.Codec;
-import com.mojang.serialization.DataResult;
-import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.caramel.sk.core.SavedDataFiles;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.level.saveddata.SavedData;
@@ -25,20 +23,9 @@ public final class TownStorage extends SavedData {
 	/** Wall-clock time, so it keeps running while the server is off. */
 	private static final long FORMING_MILLIS = 60 * 60 * 1000;
 
-	static final Codec<TownStorage> CODEC = RecordCodecBuilder.<TownStorage>create(instance -> instance.group(
+	static final Codec<TownStorage> CODEC = SavedDataFiles.strict(RecordCodecBuilder.create(instance -> instance.group(
 			Town.CODEC.listOf().fieldOf("towns").forGetter(storage -> List.copyOf(storage.towns.values()))
-	).apply(instance, TownStorage::new)).mapResult(new Codec.ResultFunction<>() {
-		/** Minecraft accepts partial results, which would silently drop a town it cannot read from the file. */
-		@Override
-		public <T> DataResult<Pair<TownStorage, T>> apply(DynamicOps<T> ops, T input, DataResult<Pair<TownStorage, T>> result) {
-			return result.error().<DataResult<Pair<TownStorage, T>>>map(error -> DataResult.error(error::message)).orElse(result);
-		}
-
-		@Override
-		public <T> DataResult<T> coApply(DynamicOps<T> ops, TownStorage input, DataResult<T> result) {
-			return result;
-		}
-	});
+	).apply(instance, TownStorage::new)));
 
 	static final SavedDataType<TownStorage> TYPE = new SavedDataType<>(
 			Identifier.fromNamespaceAndPath("sphinx-kit", "towns"),

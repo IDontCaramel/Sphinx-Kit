@@ -74,6 +74,7 @@ class PermissionsTest {
 		assertEquals("sphinx-kit.density.edit", Permissions.DENSITY_EDIT.nodeName());
 		assertEquals("sphinx-kit.itemmanager.edit", Permissions.ITEMMANAGER_EDIT.nodeName());
 		assertEquals("sphinx-kit.towns.admin", Permissions.TOWNS_ADMIN.nodeName());
+		assertEquals("sphinx-kit.lockout.admin", Permissions.LOCKOUT_ADMIN.nodeName());
 	}
 
 	@Test

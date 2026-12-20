@@ -8,6 +8,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **Item Manager** sets loot rates, inventory limits and enchanting rules.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
 - **Towns** lets players create towns and manage their members.
+- **Lockout** controls which dimensions players can enter through portals.
 
 Each module can be disabled.
 
@@ -51,7 +52,7 @@ The installable jar is `build/libs/sphinx-kit-<version>.jar`. Run `./gradlew tes
 
 Start the server once to create `config/sphinx-kit/sphinx-kit.toml`. Edit the generated settings, then run `/sphinx-kit reload`. Run `/sphinx-kit status` to check for errors.
 
-Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]`, `[item-manager]`, `[towns]` and `[soulbook]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
+Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]`, `[item-manager]`, `[towns]`, `[soulbook]` and `[lockout]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
 
 For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply the token through the `SENTINEL_TOKEN` environment variable. Use `/sentinel reload` after changing the settings. In Discord, `/sentinel channel`, `/sentinel role` and `/sentinel settings` configure channels and roles.
 
@@ -79,10 +80,24 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/town remove <player>` | Remove a player from your town |
 | `/town disband` | Disband your town, after `/town confirm` |
 | `/town disband <name>` | Disband any town as an operator, after `/town confirm` |
+| `/lockout` | Show locked dimensions and the number of players with a bypass |
+| `/lockout lock <dimension>` | Block portal travel into `nether`, `end` or `overworld` |
+| `/lockout unlock <dimension>` | Allow portal travel into that dimension again |
+| `/lockout whitelist add <player>` | Let that player bypass all dimension locks |
+| `/lockout whitelist remove <player>` | Remove that player's bypass |
+| `/lockout logs` | Show the last 10 blocked attempts, newest first |
 
 Place a prepared shop chest and open it to stock items and collect payment. Other players open a buying screen.
 
 Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
+
+### Lockout
+
+All dimensions start unlocked. Locks apply to the destination of Nether and End portals. For example, `/lockout lock overworld` stops players returning from the Nether through a portal. Players already in the Overworld can stay there and can leave for any unlocked destination. Commands and ordinary respawns are unaffected.
+
+Locks and bypasses are saved with the world. The Lockout whitelist follows player UUIDs and is separate from the server login whitelist. Operators need a bypass to enter locked dimensions too.
+
+The server appends each blocked attempt to `<world>/data/sphinx-kit/lockout_logs` with the UTC time, player name and destination. The file keeps the full history.
 
 ### Soulbooks
 
@@ -98,9 +113,9 @@ While the signer is offline or dead, or already cursed, fire throws the book bac
 
 ### Permissions
 
-With no permissions mod, selling and towns are available to everyone, shop administration, ore settings, item rules and disbanding any town require operator level 2, timed bans default to level 3, and Sphinx administration defaults to level 4.
+With no permissions mod, selling and towns are available to everyone, shop administration, ore settings, item rules, Lockout commands and disbanding any town require operator level 2, timed bans default to level 3, and Sphinx administration defaults to level 4.
 
-With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit` or `sphinx-kit.towns.admin` as needed.
+With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit`, `sphinx-kit.towns.admin` or `sphinx-kit.lockout.admin` as needed.
 
 ### Updates and backups
 
