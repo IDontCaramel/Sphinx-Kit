@@ -17,16 +17,17 @@ import java.util.UUID;
 
 /** Which books are soulbooks, and whose soul each one holds. */
 public final class Soulbooks {
-	private static final String NAME = "soulbook";
 	private static final String OWNER = "sphinx-kit:soulbook_owner";
 	private static final String ID = "sphinx-kit:soulbook_id";
 
 	private Soulbooks() {
 	}
 
-	/** A signed book whose title or anvil name is "soulbook" in any case. */
+	/** A signed book whose title or anvil name is "soulbook" or "soul book" in any case. */
 	public static boolean isBound(ItemStack stack) {
-		return stack.is(Items.WRITTEN_BOOK) && stack.getHoverName().getString().strip().equalsIgnoreCase(NAME);
+		if (!stack.is(Items.WRITTEN_BOOK)) return false;
+		String name = stack.getHoverName().getString().strip();
+		return name.equalsIgnoreCase("soulbook") || name.equalsIgnoreCase("soul book");
 	}
 
 	/** Records {@code signer} on a soulbook, so the binding outlives a name change, and the id its claim is kept under. */

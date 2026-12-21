@@ -5,6 +5,7 @@
 	"mixins": [
 		"AnvilMenuMixin",
 		"BookCloningRecipeMixin",
+		"HopperBlockEntityMixin",
 		"ItemEntityAccessor",
 		"ItemEntityMixin",
 		"LivingEntityMixin",

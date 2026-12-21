@@ -40,13 +40,14 @@ class SoulbooksTest {
 
 	@Test
 	void titleBindsInAnyCase() {
-		for (String title : List.of("soulbook", "Soulbook", "SOULBOOK", " sOuLbOoK ")) assertTrue(Soulbooks.isBound(signed(title)), title);
-		for (String title : List.of("diary", "soul book", "my soulbook", "")) assertFalse(Soulbooks.isBound(signed(title)), title);
+		for (String title : List.of("soulbook", "Soulbook", "SOULBOOK", " sOuLbOoK ", "soul book", " SoUL BoOk ")) assertTrue(Soulbooks.isBound(signed(title)), title);
+		for (String title : List.of("diary", "soul  book", "my soulbook", "")) assertFalse(Soulbooks.isBound(signed(title)), title);
 	}
 
 	@Test
 	void anvilNameDecidesOverTheTitle() {
 		assertTrue(Soulbooks.isBound(named(signed("diary"), "SoulBook")));
+		assertTrue(Soulbooks.isBound(named(signed("diary"), "Soul Book")));
 		assertFalse(Soulbooks.isBound(named(signed("soulbook"), "diary")));
 	}
 

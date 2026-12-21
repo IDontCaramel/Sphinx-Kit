@@ -186,6 +186,36 @@ class TownStorageTest {
 		assertEquals(CreateResult.CREATED, storage.create("Beta", ALEX, "Alex", NOW, DEFAULTS));
 	}
 
+	@Test
+	void rejoiningMovesThePlayerBackToTheCurrentRoster() {
+		Town town = established();
+		storage.remove(town, ALEX);
+		assertEquals(Map.of(ALEX, "Alex"), town.previousMembers());
+		storage.add(town, ALEX, "NewName", DEFAULTS);
+		assertTrue(town.previousMembers().isEmpty());
+		assertEquals("NewName", town.members().get(ALEX));
+	}
+
+	@Test
+	void reusedNamesKeepSeparateHistoriesAcrossSaves() {
+		Town first = established();
+		storage.remove(first, "Pat");
+		storage.disband(first);
+		Town second = town("alpha", PAT, "Pat");
+		assertEquals(List.of(second), storage.expire(DEADLINE, 3));
+		town("Alpha", ALEX, "Alex");
+
+		TownStorage loaded = TownStorage.CODEC.parse(JsonOps.INSTANCE, save()).getOrThrow();
+		assertEquals(2, loaded.disbanded().size());
+		Town archived = loaded.disbanded().getFirst();
+		assertEquals(OWNER, archived.owner());
+		assertEquals(Map.of(OWNER, "Owner", ALEX, "Alex"), archived.members());
+		assertEquals(Map.of(PAT, "Pat"), archived.previousMembers());
+		assertEquals(PAT, loaded.disbanded().getLast().owner());
+		assertTrue(loaded.byMember(PAT).isEmpty());
+		assertEquals(ALEX, loaded.byName("alpha").orElseThrow().owner());
+	}
+
 	private JsonElement save() {
 		return TownStorage.CODEC.encodeStart(JsonOps.INSTANCE, storage).getOrThrow();
 	}

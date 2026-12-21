@@ -7,7 +7,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **are-you-dense (ayd)** changes ore generation in new chunks.
 - **Item Manager** sets loot rates and chances, inventory limits and enchanting rules.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
-- **Towns** lets players create towns and manage their members.
+- **Towns** lets admins appoint town leaders, who manage their members. Anyone can view town history.
 - **Lockout** controls which dimensions players can enter through portals.
 
 Each module can be disabled.
@@ -69,7 +69,9 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
-| `/town create <name>` | Create a town and become its leader |
+| `/town create <name> <player>` | Create a town with the given player as leader. Requires `sphinx-kit.towns.admin` (operator level 2 by default) |
+| `/town stats` | List disbanded towns and their leaders, newest first |
+| `/town stats <name>` | Show the leader, current or final roster, and previous members for each town that used this name |
 | `/town invite <player>` | Invite an online player to your town. They join by clicking the green accept text within 5 minutes |
 | `/town leave` | Leave the town you are in |
 | `/town remove <player>` | Remove a player from your town |
@@ -94,12 +96,12 @@ Both go from 0 to 100, and 1 is vanilla. Item Manager changes save immediately. 
 
 ## Soulbooks
 
-Sign a book and quill with the title `soulbook`, or rename a signed book to `soulbook` in an anvil. Capital letters and the book's contents do not matter. The book is now bound to the player who signed it, and anyone can carry it.
+Sign a book and quill with the title `soulbook` or `soul book`, or use an anvil to give a signed book either name. Capital letters and the book's contents do not matter. The book is now bound to the player who signed it, and anyone can carry it.
 
-Each player can have only one working soulbook bound to them. Signing another, or renaming another of their books to `soulbook`, is refused until the current one is used up or destroyed. Soulbooks cannot be copied. If a book is lost, such as in a forgotten chest or deleted with `/clear`, an operator can run `/soulbook reset <player>`. The old book then stops working for good. Soulbooks made before this limit existed count from the first time they are dropped. Extra ones behave like ordinary books.
+Each player can have only one working soulbook bound to them. Signing another, or giving another of their books either name, is refused until the current one is used up or destroyed. Soulbooks cannot be copied. If a book is lost, such as in a forgotten chest or deleted with `/clear`, an operator can run `/soulbook reset <player>`. The old book then stops working for good. Soulbooks made before this limit existed count from the first time they are dropped. Extra ones behave like ordinary books.
 
 - **Fire or lava** burns the signer until they die.
-- **Water** drowns the signer until they die. The book must stay in the water for 3 seconds.
+- **Water** starts drowning the signer after 3 seconds. The book stays afloat and cannot be picked up until it disappears when the signer dies.
 - **The ground** makes the book move slowly towards the signer. It climbs obstacles less than 1.5 blocks high and looks for a way around taller ones.
 
 A curse continues after a logout or a server restart. The signer cannot heal while it lasts. It waits while they are in creative or spectator mode, and any death ends it.

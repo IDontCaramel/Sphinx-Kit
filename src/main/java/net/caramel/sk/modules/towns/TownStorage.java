@@ -24,7 +24,8 @@ public final class TownStorage extends SavedData {
 	private static final long FORMING_MILLIS = 60 * 60 * 1000;
 
 	static final Codec<TownStorage> CODEC = SavedDataFiles.strict(RecordCodecBuilder.create(instance -> instance.group(
-			Town.CODEC.listOf().fieldOf("towns").forGetter(storage -> List.copyOf(storage.towns.values()))
+			Town.CODEC.listOf().fieldOf("towns").forGetter(storage -> List.copyOf(storage.towns.values())),
+			Town.CODEC.listOf().optionalFieldOf("disbanded", List.of()).forGetter(TownStorage::disbanded)
 	).apply(instance, TownStorage::new)));
 
 	static final SavedDataType<TownStorage> TYPE = new SavedDataType<>(
@@ -43,10 +44,13 @@ public final class TownStorage extends SavedData {
 	/** Towns by lowercase name. */
 	private final Map<String, Town> towns = new LinkedHashMap<>();
 
+	private final List<Town> disbanded = new ArrayList<>();
+
 	TownStorage() {
 	}
 
-	private TownStorage(List<Town> saved) {
+	private TownStorage(List<Town> saved, List<Town> disbanded) {
+		this.disbanded.addAll(disbanded);
 		saved.forEach(town -> towns.put(key(town.name()), town));
 	}
 
@@ -61,6 +65,11 @@ public final class TownStorage extends SavedData {
 
 	public Collection<Town> towns() {
 		return Collections.unmodifiableCollection(towns.values());
+	}
+
+	/** Final rosters in disbandment order. A name can be reused. */
+	List<Town> disbanded() {
+		return Collections.unmodifiableList(disbanded);
 	}
 
 	public Optional<Town> byName(String name) {
@@ -101,6 +110,7 @@ public final class TownStorage extends SavedData {
 
 	/** Removes a player who is in {@code town}. */
 	RemoveResult remove(Town town, UUID member) {
+		if (!town.members().containsKey(member)) return RemoveResult.NOT_A_MEMBER;
 		if (member.equals(town.owner())) return RemoveResult.IS_OWNER;
 		town.removeMember(member);
 		setDirty();
@@ -110,6 +120,8 @@ public final class TownStorage extends SavedData {
 	/** False when this town is already gone, even if another one has taken its name. */
 	boolean disband(Town town) {
 		if (!towns.remove(key(town.name()), town)) return false;
+		town.establish(); // The formation deadline no longer applies.
+		disbanded.add(town);
 		setDirty();
 		return true;
 	}

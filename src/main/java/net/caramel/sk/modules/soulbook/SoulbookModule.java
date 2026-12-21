@@ -15,7 +15,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import java.util.List;
 import java.util.Set;
 
-/** Signed books named "soulbook" that burn, drown or follow the player who signed them. Each player can have one. */
+/** Signed books named "soulbook" or "soul book" that burn, drown or follow the player who signed them. Each player can have one. */
 public final class SoulbookModule implements SkModule<SoulbookModule.Settings> {
 	/** The module has nothing to set beyond its {@code enabled} switch. */
 	public record Settings() {

@@ -8,16 +8,20 @@ import net.caramel.sk.core.Permissions;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.EntityArgument;
+import net.minecraft.commands.arguments.GameProfileArgument;
 import net.minecraft.commands.suggestions.SuggestionContext;
 import net.minecraft.commands.suggestions.SuggestionProviders;
 import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.Entity;
 
+import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
@@ -28,7 +32,7 @@ import static net.minecraft.commands.Commands.literal;
 import static net.minecraft.commands.arguments.StringArgument.getString;
 import static net.minecraft.commands.arguments.StringArgument.word;
 
-/** {@code /town create|disband|confirm|invite|accept|leave|remove}. */
+/** {@code /town create|stats|disband|confirm|invite|accept|leave|remove}. */
 final class TownCommands {
 	private static final int MAX_NAME_LENGTH = 32;
 	private static final long CONFIRM_MILLIS = 30_000;
@@ -36,6 +40,10 @@ final class TownCommands {
 	private static final SuggestionProvider<CommandSourceStack> TOWNS = SuggestionProviders.serverOnly(
 			(server, context, builder) -> SuggestionContext.suggest(TownStorage.find(server).stream()
 					.flatMap(storage -> storage.towns().stream()).map(Town::name), builder));
+	private static final SuggestionProvider<CommandSourceStack> ALL_TOWNS = SuggestionProviders.serverOnly(
+			(server, context, builder) -> SuggestionContext.suggest(TownStorage.find(server).stream()
+					.flatMap(storage -> Stream.concat(storage.towns().stream(), storage.disbanded().stream()))
+					.map(Town::name).distinct(), builder));
 	private static final SuggestionProvider<CommandSourceStack> REMOVABLE_MEMBERS = SuggestionProviders.serverOnly(
 			(server, context, builder) -> SuggestionContext.suggest(removableMembers(server, context.getSource().entity()), builder));
 
@@ -52,8 +60,15 @@ final class TownCommands {
 	static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(literal("town")
 				.then(literal("create")
+						.requires(Permissions.TOWNS_ADMIN.require())
 						.then(argument("name", word())
-								.executes(TownCommands::create)))
+								.then(argument("player", GameProfileArgument.gameProfile())
+										.executes(TownCommands::create))))
+				.then(literal("stats")
+						.executes(TownCommands::listPrevious)
+						.then(argument("name", word())
+								.suggests(ALL_TOWNS)
+								.executes(TownCommands::stats)))
 				.then(literal("disband")
 						.executes(TownCommands::disbandOwn)
 						.then(argument("name", word())
@@ -83,20 +98,54 @@ final class TownCommands {
 
 	private static int create(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		CommandSourceStack source = context.getSource();
-		ServerPlayer player = source.getPlayerOrException();
+		Collection<NameAndId> targets = GameProfileArgument.getGameProfiles(context, "player");
+		if (targets.size() != 1) return fail(source, "Pick exactly one player.");
+		NameAndId player = targets.iterator().next();
 		String name = getString(context, "name");
 		if (name.length() > MAX_NAME_LENGTH) return fail(source, "A town name can have at most " + MAX_NAME_LENGTH + " characters.");
 		TownsSettings settings = TownsModule.settings();
 		return switch (TownStorage.get(source.getServer())
-				.create(name, player.getUUID(), player.getGameProfile().name(), System.currentTimeMillis(), settings)) {
+				.create(name, player.id(), player.name(), System.currentTimeMillis(), settings)) {
 			case NAME_TAKEN -> fail(source, "A town named " + name + " already exists.");
-			case ALREADY_IN_TOWN -> fail(source, "You are already in a town.");
+			case ALREADY_IN_TOWN -> fail(source, player.name() + " is already in a town.");
 			case CREATED -> {
 				int needed = settings.minPlayers() - 1;
-				yield succeed(source, "Created the town " + name + ". You are its leader." + (needed == 0 ? ""
-						: " " + needed + " more " + (needed == 1 ? "player has" : "players have") + " to join within 1 hour or it will be disbanded. Use /town invite."));
+				String warning = needed == 0 ? "" : " " + needed + " more " + (needed == 1 ? "player has" : "players have")
+						+ " to join within 1 hour or it will be disbanded.";
+				TownsModule.tell(source.getServer(), player.id(), "You now lead " + name + "." + warning + " Use /town invite.");
+				yield succeed(source, "Created the town " + name + " with " + player.name() + " as leader." + warning);
 			}
 		};
+	}
+
+	private static int listPrevious(CommandContext<CommandSourceStack> context) {
+		CommandSourceStack source = context.getSource();
+		List<Town> towns = TownStorage.find(source.getServer()).map(TownStorage::disbanded).orElse(List.of());
+		if (towns.isEmpty()) return succeed(source, "No towns have been disbanded.");
+		for (Town town : towns.reversed()) {
+			succeed(source, town.name() + " (disbanded) — Leader: " + town.members().get(town.owner()));
+		}
+		return 1;
+	}
+
+	private static int stats(CommandContext<CommandSourceStack> context) {
+		CommandSourceStack source = context.getSource();
+		String name = getString(context, "name");
+		Optional<TownStorage> storage = TownStorage.find(source.getServer());
+		Optional<Town> active = storage.flatMap(data -> data.byName(name));
+		List<Town> past = storage.stream().flatMap(data -> data.disbanded().stream())
+				.filter(town -> town.name().equalsIgnoreCase(name)).toList();
+		if (active.isEmpty() && past.isEmpty()) return fail(source, "There is no town named " + name + ".");
+		active.ifPresent(town -> showStats(source, town, false));
+		for (Town town : past.reversed()) showStats(source, town, true);
+		return 1;
+	}
+
+	private static void showStats(CommandSourceStack source, Town town, boolean disbanded) {
+		succeed(source, town.name() + (disbanded ? " (disbanded)" : " (active)")
+				+ "\nLeader: " + town.members().get(town.owner())
+				+ (disbanded ? "\nMembers at disbandment: " : "\nCurrent members: ") + String.join(", ", town.members().values())
+				+ "\nPrevious members: " + (town.previousMembers().isEmpty() ? "None" : String.join(", ", town.previousMembers().values())));
 	}
 
 	private static int disbandOwn(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {

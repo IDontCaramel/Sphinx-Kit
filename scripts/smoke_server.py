@@ -774,7 +774,7 @@ def phase_core():
     record(phase, "/sphinx-kit modules lists disabled modules", True)
     server.cmd("sphinx-kit", r"Sphinx Kit " + re.escape(PROPS["version"]))
     server.cmd("sphinx-kit status", r"density: disabled")
-    for command in ("ls sell 1 minecraft:dirt", "ayd list", "sban Steve 1 test", "sentinel reload", "im rates diamond 2", "town create x", "lockout logs"):
+    for command in ("ls sell 1 minecraft:dirt", "ayd list", "sban Steve 1 test", "sentinel reload", "im rates diamond 2", "town create x Steve", "town stats", "lockout logs"):
         server.cmd(command, r"Unknown or incomplete command|Incorrect argument")
     record(phase, "disabled modules register no commands", True)
     expect(phase, "density leaves world generation alone", "ore families" not in server.log)
@@ -1578,7 +1578,7 @@ def phase_towns():
     phase = "towns"
     server = Server("towns", modules=dict(locksmith=False, sentinel=False, density=False, item_manager=False, towns=True, soulbook=False, lockout=False))
     towns_file = server.path("world/data/sphinx-kit/towns.dat")
-    write_usercache(server, ["Buyer", "Pat"])
+    write_usercache(server, ["Buyer", "Pat", "Owner", "Miner", "Placer"])
     server.start()
     server.cmd("sphinx-kit status", r"towns: 0, forming: 0")
     server.cmd("save-all flush", r"Saved the game")

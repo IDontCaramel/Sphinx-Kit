@@ -11,6 +11,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.Filterable;
 import net.minecraft.util.Prediction;
+import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.dolphin.Dolphin;
@@ -27,7 +28,9 @@ import net.minecraft.world.item.crafting.CraftingInput;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
@@ -205,15 +208,23 @@ final class SoulbookScenarios {
 	/** Follows a curse until it kills. The caller checks the death message in the log and the air its client was sent. */
 	private Watch untilDeath(boolean burning) {
 		ServerPlayer victim = soul();
+		ItemEntity floating = burning ? null : level.getEntitiesOfClass(ItemEntity.class,
+				new AABB(base.offset(19, 0, 5)).inflate(3), item -> Soulbooks.isBound(item.getItem())).stream().findFirst().orElse(null);
+		if (!burning) checks.check("the drowning book survives a restart", floating != null, "missing");
 		float[] health = {victim.getHealth()};
 		List<String> problems = new ArrayList<>();
 		return elapsed -> {
 			if (victim.getHealth() > health[0]) problems.add("healed from " + health[0] + " to " + victim.getHealth());
 			health[0] = victim.getHealth();
 			if (victim.isAlive()) {
+				if (floating != null && (!floating.isAlive() || !floating.hasPickUpDelay())) problems.add("book gone or collectible at tick " + elapsed);
 				if (!cursed(victim)) problems.add("curse ended early at tick " + elapsed);
 				if (burning && !victim.isOnFire()) problems.add("no flames at tick " + elapsed);
 				if (elapsed < 900) return false;
+			}
+			if (floating != null) {
+				if (floating.isAlive() && elapsed < 900) return false;
+				checks.check("death consumes the floating book", floating.isRemoved() && !SoulbookClaims.get(server).hasBook(victim.getUUID()), "book or claim remains");
 			}
 			checks.check((burning ? "burning" : "drowning") + " goes on until death without healing", victim.isDeadOrDying() && problems.isEmpty(),
 					"health " + victim.getHealth() + ", " + problems.stream().limit(5).toList());
@@ -265,11 +276,10 @@ final class SoulbookScenarios {
 		ItemEntity book = throwAt(Vec3.atCenterOf(base.offset(19, 0, 5)));
 		int[] wet = new int[1];
 		return elapsed -> {
-			if (!book.isRemoved()) {
-				if (book.isInWater()) wet[0]++;
-				if (elapsed < 200) return false;
-			}
-			checks.check("the book disappears after 3 seconds in water", book.isRemoved() && Math.abs(wet[0] - 60) <= 2, "in water for " + wet[0] + " ticks");
+			if (book.isInWater()) wet[0]++;
+			if (!cursed(soul()) && elapsed < 200) return false;
+			checks.check("the book stays afloat after 3 seconds in water", book.isAlive() && book.isInWater() && book.hasPickUpDelay() && Math.abs(wet[0] - 60) <= 2, "in water for " + wet[0] + " ticks");
+			checks.check("a hopper cannot take the drowning book", !HopperBlockEntity.addItem(new SimpleContainer(1), book), "collected");
 			checks.check("the drowning curse starts on the signer", cursed(soul()) && !cursed(thrower()), "not cursed");
 			return true;
 		};

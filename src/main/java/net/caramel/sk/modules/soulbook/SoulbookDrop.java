@@ -21,10 +21,14 @@ import java.util.Optional;
 import java.util.UUID;
 
 /**
- * A soulbook lying in the world. Fire spends it on a burning curse and 3 seconds in water on a drowning one.
+ * A soulbook lying in the world. Fire consumes it immediately. In water it lasts until the cursed signer dies.
  * Once it has settled on the ground it follows its owner instead, or blinks until it despawns while it cannot.
  */
 public final class SoulbookDrop {
+	public interface Carrier {
+		boolean sk$isDrowningBook();
+	}
+
 	private static final int SETTLE_TICKS = 20;
 	private static final int DROWN_TICKS = 60;
 	private static final double CHASE_SPEED = 0.1;
@@ -52,6 +56,7 @@ public final class SoulbookDrop {
 	private boolean settled;
 	private int groundTicks;
 	private int waterTicks;
+	private boolean drowning;
 	private boolean hidden;
 	private ChunkPos heldChunk;
 	/** Height the book last stood or floated at, from which climbs are measured. */
@@ -61,9 +66,10 @@ public final class SoulbookDrop {
 	private boolean detourLeft;
 	private double detourStartDistance;
 
-	public SoulbookDrop(ItemEntity book, boolean settled) {
+	public SoulbookDrop(ItemEntity book, boolean settled, boolean drowning) {
 		this.book = book;
 		this.settled = settled;
+		this.drowning = drowning;
 		this.footing = book.getY();
 	}
 
@@ -71,7 +77,18 @@ public final class SoulbookDrop {
 		return settled;
 	}
 
+	public boolean isDrowning() {
+		return drowning;
+	}
+
 	public void tick(ServerLevel level) {
+		if (drowning) {
+			// A logout pauses the curse. Only death lifts it.
+			UUID signer = Soulbooks.recordedOwner(book.getItem()).orElseThrow();
+			if (SoulCurses.get(level.getServer()).isCursed(signer)) keepFloating();
+			else book.discard();
+			return;
+		}
 		ServerPlayer owner = owner(level.getServer());
 		boolean inWater = book.isInWater();
 		if (!settled) {
@@ -105,7 +122,15 @@ public final class SoulbookDrop {
 	private void soak(MinecraftServer server, ServerPlayer owner, boolean inWater) {
 		SoulCurses curses = SoulCurses.get(server);
 		waterTicks = inWater && curses.canStart(owner) ? waterTicks + 1 : 0;
-		if (waterTicks >= DROWN_TICKS && curses.start(owner, SoulCurse.Kind.DROWN, throwerName(server))) book.discard();
+		if (waterTicks >= DROWN_TICKS && curses.start(owner, SoulCurse.Kind.DROWN, throwerName(server))) {
+			drowning = true;
+			keepFloating();
+		}
+	}
+
+	private void keepFloating() {
+		book.setPickUpDelay(2);
+		accessor().sk$setAge(0);
 	}
 
 	/** Handles fire or lava about to damage the book. Returns whether that used the book up. */
