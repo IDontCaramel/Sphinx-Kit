@@ -29,7 +29,11 @@ abstract class ItemEntityMixin {
 	@Inject(method = "tick", at = @At("HEAD"), cancellable = true)
 	private void sk$tickSoulbook(CallbackInfo ci) {
 		ItemEntity book = (ItemEntity) (Object) this;
-		if (!sk$actsAsSoulbook() || !(book.level() instanceof ServerLevel level)) return;
+		if (!(book.level() instanceof ServerLevel level)) return;
+		if (!sk$actsAsSoulbook(level)) {
+			if (sk$soulbook != null) sk$soulbook.stop(level);
+			return;
+		}
 		sk$soulbook.tick(level);
 		if (book.isRemoved()) ci.cancel();
 	}
@@ -37,13 +41,13 @@ abstract class ItemEntityMixin {
 	@Inject(method = "tick", at = @At("TAIL"))
 	private void sk$holdSoulbookChunk(CallbackInfo ci) {
 		ItemEntity book = (ItemEntity) (Object) this;
-		if (book.isAlive() && sk$actsAsSoulbook() && book.level() instanceof ServerLevel level) sk$soulbook.holdChunk(level);
+		if (book.isAlive() && book.level() instanceof ServerLevel level && sk$actsAsSoulbook(level)) sk$soulbook.holdChunk(level);
 	}
 
 	/** Sits past vanilla's immunity checks, so it runs only when the fire would really damage the item. */
 	@Inject(method = "hurtServer", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/item/ItemEntity;markHurt()V"), cancellable = true)
 	private void sk$burnSoulbook(ServerLevel level, DamageSource source, float damage, CallbackInfoReturnable<Boolean> cir) {
-		if (source.is(DamageTypeTags.IS_FIRE) && sk$actsAsSoulbook()) cir.setReturnValue(sk$soulbook.burn(level));
+		if (source.is(DamageTypeTags.IS_FIRE) && sk$actsAsSoulbook(level)) cir.setReturnValue(sk$soulbook.burn(level));
 	}
 
 	@Inject(method = "addAdditionalSaveData", at = @At("TAIL"))
@@ -57,9 +61,10 @@ abstract class ItemEntityMixin {
 	}
 
 	@Unique
-	private boolean sk$actsAsSoulbook() {
+	private boolean sk$actsAsSoulbook(ServerLevel level) {
 		ItemEntity entity = (ItemEntity) (Object) this;
-		if (!SoulbookModule.isEnabled() || !Soulbooks.isBound(entity.getItem())) return false;
+		if (!SoulbookModule.isEnabled() || !Soulbooks.isBound(entity.getItem())
+				|| !Soulbooks.isWorking(level.getServer(), entity)) return false;
 		if (sk$soulbook == null) sk$soulbook = new SoulbookDrop(entity, false);
 		return true;
 	}

@@ -1,17 +1,21 @@
 package net.caramel.sk.modules.soulbook;
 
+import net.caramel.sk.core.SavedDataFiles;
 import net.caramel.sk.core.SettingsFormat;
 import net.caramel.sk.core.SkModule;
+import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
+import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.item.ItemEntity;
 
 import java.util.List;
 import java.util.Set;
 
-/** Signed books named "soulbook" that burn, drown or follow the player who signed them. */
+/** Signed books named "soulbook" that burn, drown or follow the player who signed them. Each player can have one. */
 public final class SoulbookModule implements SkModule<SoulbookModule.Settings> {
 	/** The module has nothing to set beyond its {@code enabled} switch. */
 	public record Settings() {
@@ -49,7 +53,16 @@ public final class SoulbookModule implements SkModule<SoulbookModule.Settings> {
 	@Override
 	public void enable(Settings settings) {
 		enabled = true;
-		ServerLifecycleEvents.SERVER_STARTED.register(started -> server = started);
+		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> SoulbookCommands.register(dispatcher));
+		ServerLifecycleEvents.SERVER_STARTED.register(started -> {
+			if (SavedDataFiles.verifyReadable(started, SoulbookClaims.TYPE)) server = started;
+		});
+		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
+			// Whoever picks a book up leaves an empty stack behind, so a full one means the book is gone.
+			if (entity instanceof ItemEntity item && item.getRemovalReason() != null && item.getRemovalReason().shouldDestroy()) {
+				SoulbookClaims.get(level.getServer()).releaseDestroyed(item.getItem());
+			}
+		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
 		ServerTickEvents.END_SERVER_TICK.register(ticked -> SoulCurses.get(ticked).tick(ticked));
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {

@@ -43,7 +43,7 @@ PROPS = dict(line.split("=", 1) for line in (ROOT / "gradle.properties").read_te
              if "=" in line and not line.startswith("#"))
 JAVA = str(Path(os.environ["JAVA_HOME"]) / "bin/java") if os.environ.get("JAVA_HOME") else "java"
 MOD_JAR = ROOT / f"build/libs/sphinx-kit-{PROPS['version']}.jar"
-TESTKIT_JAR = ROOT / "build/testmod/sk-testkit-1.0.0.jar"
+TESTKIT_JAR = ROOT / f"build/testmod/sk-testkit-{PROPS['version']}.jar"
 LUCKPERMS_URL = "https://cdn.modrinth.com/data/Vebnzrzj/versions/PAvmRw2e/LuckPerms-Fabric-5.5.95.jar"
 # All HTTP(S) clients in the JVM (JDA, OkHttp, Mojang services) get a proxy on a closed port.
 OFFLINE_NETWORK = ["-Dhttp.proxyHost=127.0.0.1", "-Dhttp.proxyPort=9", "-Dhttps.proxyHost=127.0.0.1",
@@ -1174,7 +1174,7 @@ def phase_luckperms():
     expect(phase, "defaults without grants match vanilla levels", defaults == {
         "sphinx-kit.admin": "false", "sphinx-kit.locksmith.admin": "false", "sphinx-kit.locksmith.sell": "true",
         "sphinx-kit.sentinel.ban": "false", "sphinx-kit.density.edit": "false", "sphinx-kit.itemmanager.edit": "false",
-        "sphinx-kit.towns.admin": "false", "sphinx-kit.lockout.admin": "false"}, str(defaults))
+        "sphinx-kit.towns.admin": "false", "sphinx-kit.lockout.admin": "false", "sphinx-kit.soulbook.admin": "false"}, str(defaults))
     server.cmd(f"lp user {owner} permission set sentinel.command.sban true", r"Set sentinel\.command\.sban to true")
     time.sleep(1)
     expect(phase, "old Sentinel grant allows /sban", perms()["sphinx-kit.sentinel.ban"] == "true")
@@ -1400,9 +1400,18 @@ def phase_soulbook():
     expect(phase, "signing an ordinary book binds nothing", owner not in diary, diary)
     named = sign('writable_book[custom_name="SOULBOOK"]', "Diary")
     expect(phase, "signing a quill named soulbook binds it", owner in named, named)
+    server.cmd("item replace entity Soul hotbar.0 with writable_book", r"Replaced .* on Soul")
+    soul.sign_book("SoulBook")
+    time.sleep(1)
+    refused = slot("Soul")
+    expect(phase, "a second soulbook is refused and its draft kept", "minecraft:writable_book" in refused and "Some words" in refused, refused)
+    server.cmd("soulbook reset Soul", r"Soul's soulbook no longer works")
+    server.cmd("soulbook reset Soul", r"Soul has no soulbook")
     titled = sign("writable_book", "SoulBook")
     expect(phase, "signing with the title soulbook binds the book", owner in titled, titled)
     server.cmd("item replace entity Thrower hotbar.0 from entity Soul hotbar.0", r"Replaced .* on Thrower")
+
+    server.testkit(phase, "sb-limit")
 
     # Peaceful heals 1 health a second, exactly what the burning takes.
     server.cmd("difficulty peaceful", r"difficulty")

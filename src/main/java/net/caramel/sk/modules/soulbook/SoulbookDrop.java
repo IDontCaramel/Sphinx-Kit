@@ -177,6 +177,11 @@ public final class SoulbookDrop {
 		detourStartDistance = distance;
 	}
 
+	/** Shows the book again once it no longer works, or it could stay invisible halfway through a blink. */
+	public void stop(ServerLevel level) {
+		blink(level, false);
+	}
+
 	/** Only clients near the book are told it looks different. The item itself never changes. */
 	private void blink(ServerLevel level, boolean waiting) {
 		boolean hide = waiting && book.tickCount / BLINK_TICKS % 2 == 1;

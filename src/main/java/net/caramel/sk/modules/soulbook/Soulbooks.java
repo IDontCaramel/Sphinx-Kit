@@ -2,8 +2,11 @@ package net.caramel.sk.modules.soulbook;
 
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.players.NameAndId;
 import net.minecraft.server.players.PlayerList;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
@@ -16,6 +19,7 @@ import java.util.UUID;
 public final class Soulbooks {
 	private static final String NAME = "soulbook";
 	private static final String OWNER = "sphinx-kit:soulbook_owner";
+	private static final String ID = "sphinx-kit:soulbook_id";
 
 	private Soulbooks() {
 	}
@@ -25,26 +29,62 @@ public final class Soulbooks {
 		return stack.is(Items.WRITTEN_BOOK) && stack.getHoverName().getString().strip().equalsIgnoreCase(NAME);
 	}
 
-	/** Records {@code signer} on a newly signed soulbook, so the binding outlives a name change. Other books stay as they are. */
-	public static ItemStack bind(ItemStack signed, UUID signer) {
-		if (isBound(signed)) {
-			CustomData.update(DataComponents.CUSTOM_DATA, signed, root -> root.store(OWNER, UUIDUtil.CODEC, signer));
-		}
-		return signed;
+	/** Records {@code signer} on a soulbook, so the binding outlives a name change, and the id its claim is kept under. */
+	public static void bind(ItemStack soulbook, UUID signer, UUID id) {
+		CustomData.update(DataComponents.CUSTOM_DATA, soulbook, root -> {
+			root.store(OWNER, UUIDUtil.CODEC, signer);
+			root.store(ID, UUIDUtil.CODEC, id);
+		});
 	}
 
 	static Optional<UUID> recordedOwner(ItemStack stack) {
 		return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().read(OWNER, UUIDUtil.CODEC);
 	}
 
+	/** Empty on ordinary books and on soulbooks from before each signer was limited to one. */
+	public static Optional<UUID> recordedId(ItemStack stack) {
+		return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().read(ID, UUIDUtil.CODEC);
+	}
+
+	/** The recorded owner, or else the author, online or not. May ask Mojang about an author the server has not seen lately. */
+	public static Optional<UUID> signer(MinecraftServer server, ItemStack soulbook) {
+		return recordedOwner(soulbook).or(() -> {
+			ServerPlayer online = server.getPlayerList().getPlayerByName(author(soulbook));
+			return online != null ? Optional.of(online.getUUID()) : server.services().nameToIdCache().get(author(soulbook)).map(NameAndId::id);
+		});
+	}
+
 	/**
-	 * The player a soulbook acts on, or null while they are offline or dead. A book that became a soulbook in an
-	 * anvil has no recorded owner, so its author's name decides.
+	 * Whether a soulbook lying in the world has any power. A book without an id takes its signer's place if that is
+	 * free. While its author is offline and not recorded there is nobody to check, so the book just waits.
+	 */
+	public static boolean isWorking(MinecraftServer server, ItemEntity entity) {
+		ItemStack book = entity.getItem();
+		SoulbookClaims claims = SoulbookClaims.get(server);
+		if (recordedId(book).isPresent()) return claims.isCurrent(book);
+		Optional<UUID> signer = recordedOwner(book)
+				.or(() -> Optional.ofNullable(server.getPlayerList().getPlayerByName(author(book))).map(ServerPlayer::getUUID));
+		if (signer.isEmpty()) return true;
+		UUID id = UUID.randomUUID();
+		if (!claims.claim(signer.get(), id)) return false;
+		ItemStack claimed = book.copy();
+		bind(claimed, signer.get(), id);
+		entity.setItem(claimed);
+		return true;
+	}
+
+	private static String author(ItemStack book) {
+		return book.getOrDefault(DataComponents.WRITTEN_BOOK_CONTENT, WrittenBookContent.EMPTY).author();
+	}
+
+	/**
+	 * The player a soulbook acts on, or null while they are offline or dead. On a book without a recorded owner
+	 * its author's name decides.
 	 */
 	static ServerPlayer availableOwner(PlayerList players, ItemStack soulbook) {
 		Optional<UUID> recorded = recordedOwner(soulbook);
 		ServerPlayer owner = recorded.isPresent() ? players.getPlayer(recorded.get())
-				: players.getPlayerByName(soulbook.getOrDefault(DataComponents.WRITTEN_BOOK_CONTENT, WrittenBookContent.EMPTY).author());
+				: players.getPlayerByName(author(soulbook));
 		return owner != null && owner.isAlive() ? owner : null;
 	}
 }

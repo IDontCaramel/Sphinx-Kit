@@ -1,15 +1,30 @@
 package net.caramel.sk.testkit;
 
 import net.caramel.sk.modules.soulbook.SoulCurses;
+import net.caramel.sk.modules.soulbook.SoulbookClaims;
 import net.caramel.sk.modules.soulbook.Soulbooks;
 import net.caramel.sk.testkit.SkTestKit.Checks;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.server.network.Filterable;
 import net.minecraft.util.Prediction;
+import net.minecraft.world.entity.EntitySpawnReason;
+import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.animal.dolphin.Dolphin;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AnvilMenu;
+import net.minecraft.world.inventory.ContainerInput;
+import net.minecraft.world.inventory.ContainerLevelAccess;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.component.CustomData;
+import net.minecraft.world.item.component.WrittenBookContent;
+import net.minecraft.world.item.crafting.CraftingInput;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
@@ -17,6 +32,8 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
+import java.util.stream.IntStream;
 
 /**
  * Soulbook checks that take many ticks. The smoke script connects two real clients: Soul, who signed the book,
@@ -66,6 +83,7 @@ final class SoulbookScenarios {
 			case "sb-chase" -> run.chase();
 			case "sb-tall-wall" -> run.tallWall();
 			case "sb-terrain" -> run.terrain();
+			case "sb-limit" -> run.limit();
 			case "sb-disabled" -> run.disabled();
 			default -> elapsed -> {
 				checks.fail("scenario", "unknown scenario " + scenario);
@@ -96,17 +114,28 @@ final class SoulbookScenarios {
 		return SoulCurses.get(server).isCursed(player.getUUID());
 	}
 
+	/** A copy of Thrower's soulbook without its id, so it can take its signer's place again. */
 	private ItemStack soulbook() {
-		return thrower().getInventory().getItem(0).copy();
+		ItemStack book = thrower().getInventory().getItem(0).copy();
+		CustomData.update(DataComponents.CUSTOM_DATA, book, root -> root.remove("sphinx-kit:soulbook_id"));
+		return book;
+	}
+
+	/** The thrown book has its own id, so it does not stack with the one in the first slot. */
+	private boolean throwerCaughtBook() {
+		Inventory inventory = thrower().getInventory();
+		return IntStream.range(1, inventory.getContainerSize()).anyMatch(slot -> Soulbooks.isBound(inventory.getItem(slot)));
 	}
 
 	private static void moveTo(ServerPlayer player, Vec3 to) {
 		player.teleportTo(to.x, to.y, to.z);
 	}
 
-	/** Has Thrower throw a copy of the soulbook, then places it exactly, so the throw's random spread does not matter. */
+	/** Has Thrower throw a copy of the soulbook as its signer's only one, then places it exactly, so the throw's random spread does not matter. */
 	private ItemEntity throwAt(Vec3 at) {
-		ItemEntity book = thrower().drop(soulbook(), true, Prediction.SERVER_ONLY);
+		ItemStack stack = soulbook();
+		Soulbooks.signer(server, stack).ifPresent(SoulbookClaims.get(server)::release);
+		ItemEntity book = thrower().drop(stack, true, Prediction.SERVER_ONLY);
 		book.setPos(at);
 		book.setDeltaMovement(Vec3.ZERO);
 		return book;
@@ -197,6 +226,8 @@ final class SoulbookScenarios {
 	/** The offline signer's book leaves the fire or lava, settles, stays put and despawns as usual. */
 	private Watch popsOut(BlockPos from, String hazard) {
 		ItemEntity book = throwAt(Vec3.atBottomCenterOf(base.offset(from)));
+		// Without a tick the book has not taken its signer's place and recorded its id yet.
+		Soulbooks.isWorking(server, book);
 		ItemStack before = book.getItem().copy();
 		Vec3[] rest = new Vec3[1];
 		int[] restedAt = new int[1];
@@ -309,16 +340,79 @@ final class SoulbookScenarios {
 			}
 			if (elapsed <= 60) return false;
 			if (elapsed % 100 == 0) checks.lines.add("SKTEST INFO tick " + elapsed + " at " + book[0].position().subtract(from) + " of " + to.subtract(from));
-			boolean delivered = soul.getInventory().contains(Soulbooks::isBound) || thrower().getInventory().getItem(0).getCount() > 1;
+			boolean delivered = soul.getInventory().contains(Soulbooks::isBound) || throwerCaughtBook();
 			if (!delivered && book[0].isAlive() && elapsed < timeout) return false;
 			checks.check("the book crosses " + course + " with nobody near and reaches its owner", delivered,
 					"alive " + book[0].isAlive() + " at " + book[0].position().subtract(from) + " after " + elapsed + " ticks");
 			checks.check("crossing water does not drown the owner", !cursed(soul), "cursed");
 			checks.lines.add("SKTEST INFO travelled " + from.distanceTo(to) + " blocks in " + elapsed + " ticks");
 			book[0].discard();
-			thrower().getInventory().getItem(0).setCount(1);
+			for (int slot = 1; slot < thrower().getInventory().getContainerSize(); slot++) thrower().getInventory().setItem(slot, ItemStack.EMPTY);
 			return true;
 		};
+	}
+
+	// --- One book per signer --------------------------------------------------------------------
+
+	/** Leaves Soul without a soulbook. */
+	private Watch limit() {
+		SoulbookClaims claims = SoulbookClaims.get(server);
+		UUID signer = soul().getUUID();
+		claims.release(signer);
+		ItemStack diary = new ItemStack(Items.WRITTEN_BOOK);
+		diary.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough("Diary"), "Soul", 0, List.of(), true));
+
+		ServerPlayer smith = thrower();
+		smith.experienceLevel = 30;
+		AnvilMenu anvil = new AnvilMenu(1, smith.getInventory(), ContainerLevelAccess.NULL);
+		anvil.getSlot(0).set(diary.copyWithCount(2));
+		anvil.setItemName("Soulbook");
+		checks.check("a stack of books cannot become soulbooks", anvil.getSlot(2).getItem().isEmpty(), "result shown");
+		anvil.getSlot(0).set(diary.copy());
+		checks.check("previewing a soulbook claims nothing", !anvil.getSlot(2).getItem().isEmpty() && !claims.hasBook(signer), "claimed");
+		anvil.clicked(2, 0, ContainerInput.PICKUP, smith);
+		ItemStack book = anvil.getCarried().copy();
+		anvil.setCarried(ItemStack.EMPTY);
+		checks.check("an anvil makes the author's soulbook", claims.isCurrent(book), "took " + book);
+		anvil.getSlot(0).set(diary.copy());
+		checks.check("an anvil makes no second soulbook", anvil.getSlot(2).getItem().isEmpty(), "result shown");
+		anvil.getSlot(0).set(ItemStack.EMPTY);
+
+		CraftingInput copying = CraftingInput.of(2, 1, List.of(book.copy(), new ItemStack(Items.WRITABLE_BOOK)));
+		CraftingInput copyingDiary = CraftingInput.of(2, 1, List.of(diary.copy(), new ItemStack(Items.WRITABLE_BOOK)));
+		checks.check("a soulbook cannot be copied, other books can", server.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, copying, level).isEmpty()
+				&& server.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, copyingDiary, level).isPresent(), "wrong recipes");
+
+		Vec3 aside = Vec3.atBottomCenterOf(base.offset(4, 1, -6));
+		ItemEntity second = drop(soulbook(), Vec3.atBottomCenterOf(base.offset(4, 1, 5)));
+		ItemEntity taken = drop(book.copy(), aside);
+		Dolphin dolphin = EntityTypes.DOLPHIN.create(level, EntitySpawnReason.COMMAND);
+		dolphin.take(taken, 1);
+		taken.discard();
+		checks.check("a book taken by a mob still counts", claims.isCurrent(book), "released");
+		ItemEntity[] real = new ItemEntity[1];
+		return elapsed -> {
+			if (elapsed < 40) return false;
+			if (elapsed == 40) {
+				checks.check("a second soulbook is powerless", second.isRemoved() && !cursed(soul()) && claims.isCurrent(book), "cursed " + cursed(soul()));
+				real[0] = drop(book.copy(), aside);
+				return false;
+			}
+			if (elapsed == 45) {
+				checks.check("a book on the ground still counts", real[0].isAlive() && claims.isCurrent(book), "released");
+				real[0].hurtServer(level, level.damageSources().cactus(), 100);
+				checks.check("a destroyed book makes room for a new one", real[0].isRemoved() && !claims.hasBook(signer), "still claimed");
+				return true;
+			}
+			return false;
+		};
+	}
+
+	private ItemEntity drop(ItemStack stack, Vec3 at) {
+		ItemEntity entity = new ItemEntity(level, at.x, at.y, at.z, stack, 0, 0, 0);
+		entity.setNeverPickUp();
+		level.addFreshEntity(entity);
+		return entity;
 	}
 
 	// --- Switched off ---------------------------------------------------------------------------

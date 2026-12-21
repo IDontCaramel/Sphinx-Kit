@@ -28,6 +28,20 @@ Build your local checkout with JDK 25+:
 
 The installable jar is `build/libs/sphinx-kit-<version>.jar`. Run `./gradlew test` for unit tests.
 
+## Local test server
+
+Requires Java 25+, Python 3.11+ and internet access for the initial downloads. To accept the [Minecraft EULA](https://aka.ms/MinecraftEULA), build the current checkout and start the server:
+
+```sh
+python3 scripts/local_server.py --accept-eula
+```
+
+Join **localhost:25565** using Minecraft **26.4**. A vanilla client works. The server runs in creative mode, requires a signed-in Minecraft account and only accepts connections from this computer. Discord integration is disabled for this server.
+
+In the server console, use `op YourMinecraftName` to grant yourself access to admin commands. Type `stop` to save and shut down.
+
+For subsequent runs, use `python3 scripts/local_server.py`. It rebuilds the mod while preserving the world and settings in `run/local-server/`. Use `--skip-build` to start the existing build. Server settings are in `run/local-server/server.properties`; module settings are in `run/local-server/config/sphinx-kit/sphinx-kit.toml`. Local server files are ignored by Git.
+
 ## Configuration
 
 Start the server once to create `config/sphinx-kit/sphinx-kit.toml`. Edit the generated settings, then run `/sphinx-kit reload`. Run `/sphinx-kit status` to check for errors.
@@ -60,6 +74,7 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/town remove <player>` | Remove a player from your town |
 | `/town disband` | Disband your town, after `/town confirm` |
 | `/town disband <name>` | Disband any town as an operator, after `/town confirm` |
+| `/soulbook reset <player>` | Disable the player's soulbook so they can make a new one |
 | `/lockout` | Show locked dimensions and the number of players with a bypass |
 | `/lockout lock <dimension>` | Block portal travel into `nether`, `end` or `overworld` |
 | `/lockout unlock <dimension>` | Allow portal travel into that dimension again |
@@ -75,6 +90,8 @@ Item Manager changes save immediately. Limits leave existing items intact, and e
 
 Sign a book and quill with the title `soulbook`, or rename a signed book to `soulbook` in an anvil. Capital letters and the book's contents do not matter. The book is now bound to the player who signed it, and anyone can carry it.
 
+Each player can have only one working soulbook bound to them. Signing another, or renaming another of their books to `soulbook`, is refused until the current one is used up or destroyed. Soulbooks cannot be copied. If a book is lost, such as in a forgotten chest or deleted with `/clear`, an operator can run `/soulbook reset <player>`. The old book then stops working for good. Soulbooks made before this limit existed count from the first time they are dropped. Extra ones behave like ordinary books.
+
 - **Fire or lava** burns the signer until they die.
 - **Water** drowns the signer until they die. The book must stay in the water for 3 seconds.
 - **The ground** makes the book move slowly towards the signer. It climbs obstacles less than 1.5 blocks high and looks for a way around taller ones.
@@ -85,7 +102,7 @@ While the signer is offline or dead, or already cursed, fire throws the book bac
 
 ## Permissions
 
-With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit`, `sphinx-kit.towns.admin` or `sphinx-kit.lockout.admin` as needed.
+With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit`, `sphinx-kit.towns.admin`, `sphinx-kit.lockout.admin` or `sphinx-kit.soulbook.admin` as needed.
 
 ## License
 

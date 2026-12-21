@@ -2,6 +2,8 @@ package net.caramel.sk.modules.soulbook;
 
 import net.caramel.sk.MinecraftBootstrap;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.network.Filterable;
 import net.minecraft.world.item.ItemStack;
@@ -11,10 +13,9 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
-import java.util.Optional;
+import java.util.Map;
 import java.util.UUID;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -56,10 +57,39 @@ class SoulbooksTest {
 	}
 
 	@Test
-	void signingRecordsTheSignerOnSoulbooksOnly() {
-		assertEquals(Optional.of(SIGNER), Soulbooks.recordedOwner(Soulbooks.bind(signed("Soulbook"), SIGNER)));
-		ItemStack diary = Soulbooks.bind(signed("diary"), SIGNER);
-		assertEquals(Optional.empty(), Soulbooks.recordedOwner(diary));
-		assertTrue(ItemStack.isSameItemSameComponents(signed("diary"), diary));
+	void eachSignerHasOneWorkingBook() {
+		UUID first = UUID.randomUUID();
+		SoulbookClaims claims = new SoulbookClaims(Map.of());
+		assertTrue(claims.claim(SIGNER, first));
+		assertFalse(claims.claim(SIGNER, UUID.randomUUID()));
+		assertTrue(claims.claim(UUID.randomUUID(), UUID.randomUUID()), "other signers are not affected");
+		assertTrue(claims.isCurrent(bound(first)));
+		assertFalse(claims.isCurrent(bound(UUID.randomUUID())));
+		assertFalse(claims.isCurrent(signed("soulbook")));
+	}
+
+	@Test
+	void onlyTheWorkingBooksEndMakesRoom() {
+		UUID first = UUID.randomUUID();
+		SoulbookClaims claims = new SoulbookClaims(Map.of(SIGNER, first));
+		claims.releaseDestroyed(bound(UUID.randomUUID()));
+		claims.releaseDestroyed(ItemStack.EMPTY);
+		assertTrue(claims.hasBook(SIGNER));
+		claims.releaseDestroyed(named(bound(first), "diary"));
+		assertFalse(claims.hasBook(SIGNER));
+		assertFalse(claims.isCurrent(bound(first)));
+	}
+
+	@Test
+	void claimsSurviveSavingAndLoading() {
+		UUID book = UUID.randomUUID();
+		Tag saved = SoulbookClaims.CODEC.encodeStart(NbtOps.INSTANCE, new SoulbookClaims(Map.of(SIGNER, book))).getOrThrow();
+		assertTrue(SoulbookClaims.CODEC.parse(NbtOps.INSTANCE, saved).getOrThrow().isCurrent(bound(book)));
+	}
+
+	private static ItemStack bound(UUID id) {
+		ItemStack book = signed("soulbook");
+		Soulbooks.bind(book, SIGNER, id);
+		return book;
 	}
 }
