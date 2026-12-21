@@ -40,7 +40,13 @@ final class SoulDamageSource extends DamageSource {
 
 	@Override
 	public Component getLocalizedDeathMessage(LivingEntity victim) {
+		return deathMessage(victim.getDisplayName(), curse);
+	}
+
+	static Component deathMessage(Component victimName, SoulCurse curse) {
 		String by = curse.thrower().map(name -> " by " + name).orElse("");
-		return Component.empty().append(victim.getDisplayName()).append("'s soul was " + curse.kind().deathVerb + by);
+		Component message = Component.empty().append(victimName).append("'s soul was " + curse.kind().deathVerb + by);
+		// Discord MC Chat reads the root translation key and arguments. Vanilla's "options.value" renders just "%s".
+		return Component.translatable("options.value", message);
 	}
 }

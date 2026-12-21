@@ -4,6 +4,8 @@ import net.caramel.sk.MinecraftBootstrap;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.contents.TranslatableContents;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +15,7 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SoulCursesTest {
@@ -37,6 +40,21 @@ class SoulCursesTest {
 		CompoundTag drowning = ((CompoundTag) saved).getCompoundOrEmpty(DROWNING.toString());
 		assertEquals("Thrower", drowning.getStringOr("thrower", ""));
 		assertEquals(137, drowning.getIntOr("air", 0));
+	}
+
+	@Test
+	void deathMessagesAreTranslatableForDiscordMcChat() {
+		assertDeathMessage(SoulCurse.Kind.BURN, Optional.empty(), "Soul's soul was burnt");
+		assertDeathMessage(SoulCurse.Kind.BURN, Optional.of("Thrower"), "Soul's soul was burnt by Thrower");
+		assertDeathMessage(SoulCurse.Kind.DROWN, Optional.empty(), "Soul's soul was drowned");
+		assertDeathMessage(SoulCurse.Kind.DROWN, Optional.of("Thrower"), "Soul's soul was drowned by Thrower");
+	}
+
+	private static void assertDeathMessage(SoulCurse.Kind kind, Optional<String> thrower, String expected) {
+		Component message = SoulDamageSource.deathMessage(Component.literal("Soul"), new SoulCurse(kind, thrower, 0));
+		TranslatableContents contents = assertInstanceOf(TranslatableContents.class, message.getContents());
+		assertEquals(expected, message.getString());
+		assertEquals(expected, Component.translatable(contents.getKey(), contents.getArgs()).getString());
 	}
 
 	@Test
