@@ -6,8 +6,10 @@ import net.caramel.sk.core.SettingsFormat;
 import net.caramel.sk.core.SettingsTable;
 import net.caramel.sk.core.TomlEdit;
 import net.minecraft.resources.Identifier;
+import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -18,22 +20,26 @@ import java.util.TreeMap;
 import java.util.function.UnaryOperator;
 
 /**
- * Item Manager's settings: storage counting switches and the rules that differ from the default,
- * keyed by item ID in sorted order. Immutable, so one snapshot can be shared by every thread.
+ * Item Manager's settings: storage counting switches, the categories players keep on death, and the rules that
+ * differ from the default, keyed by item ID in sorted order. Immutable, so one snapshot can be shared by every thread.
  */
-public record ItemManagerSettings(boolean countBundles, boolean countShulkers, Map<Identifier, ItemRule> rules) {
-	public static final ItemManagerSettings DEFAULT = new ItemManagerSettings(true, true, Map.of());
+public record ItemManagerSettings(boolean countBundles, boolean countShulkers, Set<ItemCategory> protectedCategories,
+		Map<Identifier, ItemRule> rules) {
+	public static final ItemManagerSettings DEFAULT = new ItemManagerSettings(true, true, Set.of(), Map.of());
 
 	private static final Set<String> SWITCHES = Set.of("count_bundle_contents", "count_shulker_contents");
 
-	/** {@code [item-manager]} with the counting switches, and one {@code [item-manager.items."<id>"]} table per rule. */
+	/** {@code [item-manager]} with the counting switches, {@code [item-manager.protect]} with a switch per category, and one {@code [item-manager.items."<id>"]} table per rule. */
 	public static final SettingsFormat<ItemManagerSettings> FORMAT = new SettingsFormat<>(
 			table -> {
-				table.allowOnly(Set.of("count_bundle_contents", "count_shulker_contents", "items"));
-				return read(table, table.table("items"));
+				table.allowOnly(Set.of("count_bundle_contents", "count_shulker_contents", "protect", "items"));
+				return read(table, table.table("protect"), table.table("items"));
 			},
 			(settings, table) -> {
 				table.put("count_bundle_contents", settings.countBundles()).put("count_shulker_contents", settings.countShulkers());
+				for (ItemCategory category : ItemCategory.values()) {
+					table.table("protect").put(category.id(), settings.protectedCategories().contains(category));
+				}
 				settings.rules().forEach((id, rule) -> {
 					var written = table.table("items").table(id.toString());
 					if (rule.rate() != 1.0) written.put("rate", rule.rate());
@@ -46,10 +52,10 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 				root.allowOnly(Set.of("limits", "items"));
 				SettingsTable limits = root.table("limits");
 				limits.allowOnly(SWITCHES);
-				return read(limits, root.table("items"));
+				return read(limits, SettingsTable.of(List.of(), null), root.table("items"));
 			})));
 
-	private static ItemManagerSettings read(SettingsTable switches, SettingsTable items) throws SettingsException {
+	private static ItemManagerSettings read(SettingsTable switches, SettingsTable protect, SettingsTable items) throws SettingsException {
 		List<SettingsException.Issue> issues = new ArrayList<>();
 		boolean bundles = true;
 		boolean shulkers = true;
@@ -63,6 +69,19 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 		} catch (SettingsException e) {
 			issues.addAll(e.issues());
 		}
+		try {
+			protect.allowOnly(ItemCategory.IDS);
+		} catch (SettingsException e) {
+			issues.addAll(e.issues());
+		}
+		Set<ItemCategory> protectedCategories = EnumSet.noneOf(ItemCategory.class);
+		for (ItemCategory category : ItemCategory.values()) {
+			try {
+				if (protect.bool(category.id(), false)) protectedCategories.add(category);
+			} catch (SettingsException e) {
+				issues.addAll(e.issues());
+			}
+		}
 		Map<Identifier, ItemRule> rules = new LinkedHashMap<>();
 		for (Map.Entry<String, JsonNode> entry : items.entries()) {
 			try {
@@ -75,7 +94,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 			}
 		}
 		if (!issues.isEmpty()) throw new SettingsException(issues);
-		return new ItemManagerSettings(bundles, shulkers, rules);
+		return new ItemManagerSettings(bundles, shulkers, protectedCategories, rules);
 	}
 
 	private static ItemRule rule(SettingsTable table) throws SettingsException {
@@ -117,7 +136,13 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 		return edits;
 	}
 
+	/** The edit that switches protection of {@code category}. */
+	static TomlEdit protectEdit(ItemCategory category, boolean enabled) {
+		return new TomlEdit.Put(List.of("item-manager", "protect"), category.id(), enabled);
+	}
+
 	public ItemManagerSettings {
+		protectedCategories = Set.copyOf(protectedCategories);
 		TreeMap<Identifier, ItemRule> overrides = new TreeMap<>();
 		rules.forEach((id, rule) -> {
 			if (!rule.isDefault()) overrides.put(id, rule);
@@ -132,7 +157,12 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 	public ItemManagerSettings with(Identifier id, UnaryOperator<ItemRule> change) {
 		TreeMap<Identifier, ItemRule> next = new TreeMap<>(rules);
 		next.put(id, change.apply(rule(id)));
-		return new ItemManagerSettings(countBundles, countShulkers, next);
+		return new ItemManagerSettings(countBundles, countShulkers, protectedCategories, next);
+	}
+
+	/** True when players keep {@code stack} on death. */
+	public boolean isProtected(ItemStack stack) {
+		return protectedCategories.stream().anyMatch(category -> category.contains(stack));
 	}
 
 	/** True when any rule caps possession, so inventory checks can be skipped entirely otherwise. */

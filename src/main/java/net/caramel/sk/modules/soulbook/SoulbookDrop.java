@@ -30,7 +30,6 @@ public final class SoulbookDrop {
 	}
 
 	private static final int SETTLE_TICKS = 20;
-	private static final int DROWN_TICKS = 60;
 	private static final double CHASE_SPEED = 0.1;
 	private static final double CLIMB_SPEED = 0.2;
 	/** Just under 1.5, so the book crosses full blocks but not fences and walls. */
@@ -55,7 +54,6 @@ public final class SoulbookDrop {
 	/** True once the book came to rest on dry ground. From then on water is something it crosses, not a drowning. */
 	private boolean settled;
 	private int groundTicks;
-	private int waterTicks;
 	private boolean drowning;
 	private boolean hidden;
 	private ChunkPos heldChunk;
@@ -89,26 +87,35 @@ public final class SoulbookDrop {
 			else book.discard();
 			return;
 		}
-		ServerPlayer owner = owner(level.getServer());
 		boolean inWater = book.isInWater();
 		if (!settled) {
 			groundTicks = book.onGround() && !inWater ? groundTicks + 1 : 0;
-			settled = groundTicks >= SETTLE_TICKS;
+			if (groundTicks < SETTLE_TICKS) return;
+			settled = true;
 		}
-		if (!settled) {
-			soak(level.getServer(), owner, inWater);
-			return;
-		}
+		ServerPlayer owner = owner(level.getServer());
 		boolean reachable = owner != null && owner.level() == level;
 		if (reachable) chase(owner);
 		blink(level, !reachable && !inWater);
+	}
+
+	/** Vanilla updates water contact during the item tick. Check it before the next tick starts. */
+	public void afterTick(ServerLevel level) {
+		if (!settled && !drowning && book.isInWater()) {
+			MinecraftServer server = level.getServer();
+			if (SoulCurses.get(server).start(owner(server), SoulCurse.Kind.DROWN, throwerName(server))) {
+				drowning = true;
+				keepFloating();
+			}
+		}
+		holdChunk(level);
 	}
 
 	/**
 	 * Keeps the book's chunk ticking, or a book nobody is near would neither travel nor expire. Must run after the
 	 * book moved: the ticket covers one chunk, and in the next one the book would not tick again to renew it.
 	 */
-	public void holdChunk(ServerLevel level) {
+	private void holdChunk(ServerLevel level) {
 		ChunkPos chunk = book.chunkPosition();
 		if (chunk.equals(heldChunk) && book.tickCount % TICKET_REFRESH_TICKS != 0) return;
 		heldChunk = chunk;
@@ -117,15 +124,6 @@ public final class SoulbookDrop {
 
 	private ServerPlayer owner(MinecraftServer server) {
 		return Soulbooks.availableOwner(server.getPlayerList(), book.getItem());
-	}
-
-	private void soak(MinecraftServer server, ServerPlayer owner, boolean inWater) {
-		SoulCurses curses = SoulCurses.get(server);
-		waterTicks = inWater && curses.canStart(owner) ? waterTicks + 1 : 0;
-		if (waterTicks >= DROWN_TICKS && curses.start(owner, SoulCurse.Kind.DROWN, throwerName(server))) {
-			drowning = true;
-			keepFloating();
-		}
 	}
 
 	private void keepFloating() {

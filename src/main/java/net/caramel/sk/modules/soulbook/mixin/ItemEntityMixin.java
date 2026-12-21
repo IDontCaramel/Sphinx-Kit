@@ -44,9 +44,9 @@ abstract class ItemEntityMixin implements SoulbookDrop.Carrier {
 	}
 
 	@Inject(method = "tick", at = @At("TAIL"))
-	private void sk$holdSoulbookChunk(CallbackInfo ci) {
+	private void sk$afterSoulbookTick(CallbackInfo ci) {
 		ItemEntity book = (ItemEntity) (Object) this;
-		if (book.isAlive() && book.level() instanceof ServerLevel level && sk$actsAsSoulbook(level)) sk$soulbook.holdChunk(level);
+		if (book.isAlive() && book.level() instanceof ServerLevel level && sk$actsAsSoulbook(level)) sk$soulbook.afterTick(level);
 	}
 
 	@Override

@@ -52,6 +52,8 @@ SEED = 123
 # Test servers never see real credentials: Sentinel reads its bot token from SENTINEL_TOKEN.
 TEST_ENV = {k: v for k, v in os.environ.items() if not k.startswith("SENTINEL_")}
 RESULTS = []
+# Item Manager's category switches in a new settings file.
+IM_UNPROTECTED = {"armor": False, "tools": False, "weapons": False, "food": False, "potions": False}
 SPLIT_SENTINEL = ROOT / "src/test/resources/fixtures/sentinel-split.toml"
 # What /sphinx-kit status shows, in order, for the broken files the phases write.
 STATUS_CLEAN = r"config/sphinx-kit/sphinx-kit\.toml: no problems found"
@@ -760,7 +762,7 @@ def phase_core():
            and len(settings["sentinel"]["whitelist"]) == 9 and len(settings["sentinel"]["bans"]) == 9
            and settings["sentinel"]["bans"]["log_message"] == "{user}\nBan ends: {ends}\nReason: {reason}"
            and settings["density"] == {"enabled": True, "ores": {}}
-           and settings["item-manager"] == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True}
+           and settings["item-manager"] == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True, "protect": IM_UNPROTECTED}
            and settings["towns"] == {"enabled": True, "min_players": 3, "max_players": 10}
            and settings["soulbook"] == {"enabled": True} and settings["lockout"] == {"enabled": True}, generated)
     expect(phase, "a fresh install writes no other settings files", fresh.split_files() == [], str(fresh.split_files()))
@@ -1123,7 +1125,7 @@ def phase_upgrade_split():
            and settings["sentinel"]["bans"]["max_days"] == 21 and settings["sentinel"]["bans"]["enabled"] is True
            and settings["density"]["ores"] == {"minecraft:diamond_ore": 0.5, "minecraft:deepslate_diamond_ore": 0.5}
            and settings["item-manager"] == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": False,
-                                            "items": {"minecraft:elytra": {"limit": 1}}}, str(settings))
+                                            "protect": IM_UNPROTECTED, "items": {"minecraft:elytra": {"limit": 1}}}, str(settings))
     expect(phase, "split upgrade leaves the module files untouched",
            all(sha(server.path(p)) == h for p, h in originals.items() if p != "config/sphinx-kit/sphinx-kit.toml"))
     server.cmd("ayd set minecraft:diamond_ore 2", r"Configuration saved")
@@ -1134,7 +1136,7 @@ def phase_upgrade_split():
     for restart in (1, 2):
         server.start()
         server.cmd("ayd list", r"deepslate_diamond_ore = 2\.0")
-        server.cmd("sphinx-kit status", r"item rules: 1 \(rates 0, limits 1")
+        server.cmd("sphinx-kit status", r"item rules: 1 \(rates 0, chances 0, limits 1")
         server.cmd("banlist players", r"Alex was banned")
         server.clean_shutdown(phase, f"split upgrade restart {restart}")
     settings = server.settings()
@@ -1241,8 +1243,8 @@ def phase_item_manager():
     server.start()
     expect(phase, "an older three-module sphinx-kit.toml enables Item Manager", re.search(r"Module item-manager is enabled", server.log))
     settings = im_settings(server)
-    expect(phase, "the Item Manager table has both switches and no rules",
-           settings == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True}, str(settings))
+    expect(phase, "the Item Manager table has every switch and no rules",
+           settings == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True, "protect": IM_UNPROTECTED}, str(settings))
     server.cmd("im rates diamond 2", r"minecraft:diamond: rate 2\.0")
     server.cmd("im limit minecraft:diamond 16", r"minecraft:diamond: limit 16")
     server.cmd("im enchant diamond_sword false", r"minecraft:diamond_sword: enchanting blocked")
@@ -1300,6 +1302,13 @@ def phase_item_manager():
     server.cmd("im rates diamond 1", r"minecraft:diamond: rate 1\.0")
     server.cmd("im rates chicken 1", r"minecraft:chicken: rate 1\.0")
     server.cmd("im rates shulker_box 1", r"minecraft:shulker_box: rate 1\.0")
+
+    server.cmd("im protect armor", r"armor: kept on death")
+    server.cmd("im protect tools true", r"tools: kept on death")
+    server.cmd("sphinx-kit status", r"kept on death: armor, tools")
+    server.testkit(phase, "im-protect")
+    server.cmd("im protect armor false", r"armor: dropped on death")
+    server.cmd("im protect tools false", r"tools: dropped on death")
 
     # The remaining loot sources at three rates, then chances.
     for rate in ("0", "1", "2"):
@@ -1428,13 +1437,17 @@ def phase_soulbook():
 
     # Peaceful heals 1 health a second, exactly what the burning takes.
     server.cmd("difficulty peaceful", r"difficulty")
-    server.cmd("effect give Soul fire_resistance infinite", r"Applied .*effect")
+    server.cmd("effect give Soul water_breathing infinite", r"Applied .*effect")
     server.testkit(phase, "sb-fire")
     server.cmd("sphinx-kit status", r"active soul curses: 1")
     soul.leave(server)
     soul = Client(server, "Soul")
     server.testkit(phase, "sb-burning")
-    expect(phase, "burning kills with its message after a relog, with fire resistance, on peaceful", death("Soul's soul was burnt by Thrower"))
+    expect(phase, "burning kills with its message after a relog, with water breathing, on peaceful", death("Soul's soul was burnt by Thrower"))
+    revive()
+    server.testkit(phase, "sb-protected-burning")
+    revive()
+    server.testkit(phase, "sb-protected-drowning")
     revive()
 
     server.cmd("difficulty normal", r"difficulty")

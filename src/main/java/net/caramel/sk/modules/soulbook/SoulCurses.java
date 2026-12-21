@@ -48,14 +48,10 @@ public final class SoulCurses extends SavedData {
 
 	/** False when {@code owner} is null, meaning unavailable, or already cursed. The book must then not be used up. */
 	boolean start(ServerPlayer owner, SoulCurse.Kind kind, Optional<String> thrower) {
-		if (!canStart(owner)) return false;
+		if (owner == null || isCursed(owner.getUUID())) return false;
 		active.put(owner.getUUID(), new SoulCurse(kind, thrower, kind == SoulCurse.Kind.DROWN ? owner.getAirSupply() : 0));
 		setDirty();
 		return true;
-	}
-
-	boolean canStart(ServerPlayer owner) {
-		return owner != null && !active.containsKey(owner.getUUID());
 	}
 
 	void lift(UUID player) {
@@ -68,6 +64,10 @@ public final class SoulCurses extends SavedData {
 			ServerPlayer player = server.getPlayerList().getPlayer(id);
 			if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) continue;
 			SoulCurse curse = active.get(id);
+			if (player.hasEffect(curse.kind().protection)) {
+				if (curse.kind() == SoulCurse.Kind.DROWN) catchBreath(player, curse);
+				continue;
+			}
 			switch (curse.kind()) {
 				case BURN -> burn(player, curse);
 				case DROWN -> drown(player, curse);
@@ -78,6 +78,13 @@ public final class SoulCurses extends SavedData {
 	private static void burn(ServerPlayer player, SoulCurse curse) {
 		player.setRemainingFireTicks(FLAME_TICKS);
 		if (player.tickCount % 20 == 0) hurt(player, curse);
+	}
+
+	/** Follows vanilla's refill, so drowning resumes from the air the player has when the protection ends. */
+	private void catchBreath(ServerPlayer player, SoulCurse curse) {
+		if (curse.air() == player.getAirSupply()) return;
+		active.put(player.getUUID(), curse.withAir(player.getAirSupply()));
+		setDirty();
 	}
 
 	private void drown(ServerPlayer player, SoulCurse curse) {

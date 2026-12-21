@@ -16,6 +16,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.OptionalInt;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -31,7 +32,7 @@ class ItemLimitsTest {
 	}
 
 	private static ItemManagerSettings settings(boolean bundles, boolean shulkers) {
-		return new ItemManagerSettings(bundles, shulkers, Map.of(
+		return new ItemManagerSettings(bundles, shulkers, Set.of(), Map.of(
 				DIAMOND, ItemRule.DEFAULT.withLimit(OptionalInt.of(16)),
 				PLANKS, ItemRule.DEFAULT.withLimit(OptionalInt.of(0))));
 	}

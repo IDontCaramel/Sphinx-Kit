@@ -5,7 +5,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **Locksmith** adds chest shops and shop regions.
 - **Sentinel** links Discord accounts, manages whitelisting and handles timed bans.
 - **are-you-dense (ayd)** changes ore generation in new chunks.
-- **Item Manager** sets loot rates and chances, inventory limits and enchanting rules.
+- **Item Manager** sets loot rates and chances, inventory limits and enchanting rules, and which items players keep on death.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
 - **Towns** lets admins appoint town leaders, who manage their members. Anyone can view town history.
 - **Lockout** controls which dimensions players can enter through portals.
@@ -69,6 +69,8 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
+| `/im protect armor` | Let players keep armor when they die |
+| `/im protect armor false` | Drop armor on death again |
 | `/town create <name> <player>` | Create a town with the given player as leader. Requires `sphinx-kit.towns.admin` (operator level 2 by default) |
 | `/town stats` | List disbanded towns and their leaders, newest first |
 | `/town stats <name>` | Show the leader, current or final roster, and previous members for each town that used this name |
@@ -94,17 +96,25 @@ Loot rates and chances cover block drops, mobs, fishing, chests and other contai
 
 Both go from 0 to 100, and 1 is vanilla. Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
 
+`/im protect` takes one of these categories. Everything else still drops, and so do protected items inside bundles or shulker boxes. Items with Curse of Vanishing are still destroyed.
+
+- `armor`: armor worn by players, elytra and shields
+- `tools`: pickaxes, axes, shovels, hoes, shears, brushes, fishing rods, and flint and steel
+- `weapons`: swords, axes, spears, maces, tridents, bows and crossbows
+- `food`: food and drinks
+- `potions`: drinkable, splash and lingering potions
+
 ## Soulbooks
 
 Sign a book and quill with the title `soulbook` or `soul book`, or use an anvil to give a signed book either name. Capital letters and the book's contents do not matter. The book is now bound to the player who signed it, and anyone can carry it.
 
 Each player can have only one working soulbook bound to them. Signing another, or giving another of their books either name, is refused until the current one is used up or destroyed. Soulbooks cannot be copied. If a book is lost, such as in a forgotten chest or deleted with `/clear`, an operator can run `/soulbook reset <player>`. The old book then stops working for good. Soulbooks made before this limit existed count from the first time they are dropped. Extra ones behave like ordinary books.
 
-- **Fire or lava** burns the signer until they die.
-- **Water** starts drowning the signer after 3 seconds. The book stays afloat and cannot be picked up until it disappears when the signer dies.
+- **Fire or lava** burns the signer until they die. Fire Resistance protects them while it is active.
+- **Water** starts drowning the signer immediately. The book stays afloat and cannot be picked up. It disappears when the signer dies. Water Breathing protects them while it is active.
 - **The ground** makes the book move slowly towards the signer. It climbs obstacles less than 1.5 blocks high and looks for a way around taller ones.
 
-A curse continues after a logout or a server restart. The signer cannot heal while it lasts. It waits while they are in creative or spectator mode, and any death ends it.
+A curse continues after a logout or a server restart. The signer cannot heal while it lasts. It waits while they are in creative or spectator mode, and any death ends it. Protection from a potion does not end the curse. The burning or drowning resumes when the effect runs out.
 
 While the signer is offline or dead, or already cursed, fire throws the book back out and water leaves it floating. A book on the ground stays in place and blinks until it despawns while the signer is offline, dead or in another dimension.
 

@@ -1,6 +1,7 @@
 package net.caramel.sk.modules.itemmanager;
 
 import com.mojang.brigadier.CommandDispatcher;
+import com.mojang.brigadier.builder.LiteralArgumentBuilder;
 import com.mojang.brigadier.builder.RequiredArgumentBuilder;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
@@ -21,7 +22,7 @@ import java.util.function.UnaryOperator;
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
-/** {@code /im rates|chance|limit|enchant}: edit the server-wide rule for one item. */
+/** {@code /im rates|chance|limit|enchant} edits the server-wide rule for one item, {@code /im protect} the categories kept on death. */
 final class ItemManagerCommands {
 	private static final SuggestionProvider<CommandSourceStack> ITEMS = SuggestionProviders.serverOnly(
 			(server, context, builder) -> SuggestionContext.suggestResource(BuiltInRegistries.ITEM.keySet(), builder));
@@ -47,7 +48,29 @@ final class ItemManagerCommands {
 				.then(literal("enchant").then(item().then(argument("enchant", StringArgument.word())
 						.executes(context -> edit(context, "enchant", RuleValues::enchant,
 								allowed -> rule -> rule.withEnchant(allowed),
-								rule -> rule.enchant() ? "enchanting allowed" : "enchanting blocked"))))));
+								rule -> rule.enchant() ? "enchanting allowed" : "enchanting blocked")))))
+				.then(protect()));
+	}
+
+	private static LiteralArgumentBuilder<CommandSourceStack> protect() {
+		LiteralArgumentBuilder<CommandSourceStack> protect = literal("protect");
+		for (ItemCategory category : ItemCategory.values()) {
+			protect.then(literal(category.id())
+					.executes(context -> protect(context.getSource(), category, true))
+					.then(literal("true").executes(context -> protect(context.getSource(), category, true)))
+					.then(literal("false").executes(context -> protect(context.getSource(), category, false))));
+		}
+		return protect;
+	}
+
+	private static int protect(CommandSourceStack source, ItemCategory category, boolean enabled) {
+		String error = ItemManagerModule.protect(category, enabled);
+		if (error != null) {
+			source.sendFailure(Component.literal(error + ", kept the previous settings"));
+			return 0;
+		}
+		source.sendSuccess(() -> Component.literal(category.id() + ": " + (enabled ? "kept on death" : "dropped on death")), true);
+		return 1;
 	}
 
 	private static RequiredArgumentBuilder<CommandSourceStack, Identifier> item() {

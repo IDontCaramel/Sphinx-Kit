@@ -17,7 +17,7 @@ import java.util.Set;
  * vanilla clients would not know a new one, so what sets it apart from that type is decided here.
  */
 final class SoulDamageSource extends DamageSource {
-	/** Left out so that fire resistance and the fire and drowning game rules do not stop a curse. */
+	/** Left out so that the fire and drowning game rules do not stop a curse. */
 	private static final Set<TagKey<DamageType>> REMOVED = Set.of(DamageTypeTags.IS_FIRE, DamageTypeTags.IS_DROWNING);
 	private static final Set<TagKey<DamageType>> ADDED = Set.of(DamageTypeTags.BYPASSES_EFFECTS,
 			DamageTypeTags.BYPASSES_ENCHANTMENTS, DamageTypeTags.BYPASSES_COOLDOWN);

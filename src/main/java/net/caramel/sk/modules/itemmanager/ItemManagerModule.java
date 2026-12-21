@@ -5,6 +5,7 @@ import net.caramel.sk.core.ItemAllowance;
 import net.caramel.sk.core.SettingsFormat;
 import net.caramel.sk.core.SkModule;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -13,12 +14,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
-/** Per-item loot rates and chances, survival inventory limits and enchanting rules. */
+/** Per-item loot rates and chances, survival inventory limits and enchanting rules, and item categories kept on death. */
 public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	public static final Logger LOGGER = LoggerFactory.getLogger("sphinx-kit/item-manager");
 
@@ -79,6 +81,7 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 			if (!unknown.isEmpty()) LOGGER.warn("Item Manager has rules for unregistered items, which apply to nothing: {}", unknown);
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
+		ServerPlayerEvents.COPY_FROM.register(DeathProtection::restore);
 		ItemAllowance.install(ItemLimits::allowedUnits);
 	}
 
@@ -108,6 +111,9 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		long blocked = current.rules().values().stream().filter(rule -> !rule.enchant()).count();
 		lines.add("item rules: " + current.rules().size() + " (rates " + rates + ", chances " + chances + ", limits " + limits + ", enchanting blocked " + blocked + ")");
 		lines.add("count bundle contents: " + current.countBundles() + ", count shulker contents: " + current.countShulkers());
+		String kept = Arrays.stream(ItemCategory.values()).filter(current.protectedCategories()::contains)
+				.map(ItemCategory::id).collect(Collectors.joining(", "));
+		lines.add("kept on death: " + (kept.isEmpty() ? "none" : kept));
 		List<Identifier> unknown = unknownItems(current);
 		if (!unknown.isEmpty()) lines.add("rules for unregistered items: " + unknown);
 		return lines;
@@ -119,6 +125,11 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	 */
 	static String edit(Identifier id, UnaryOperator<ItemRule> change) {
 		return ConfigStore.current().edit("item-manager", section -> ItemManagerSettings.edits(section, id, change.apply(saved.rule(id))));
+	}
+
+	/** Saves whether players keep {@code category} on death. Runs on the server thread and returns like {@link #edit}. */
+	static String protect(ItemCategory category, boolean enabled) {
+		return ConfigStore.current().edit("item-manager", section -> List.of(ItemManagerSettings.protectEdit(category, enabled)));
 	}
 
 	static void publish(ItemManagerSettings settings) {

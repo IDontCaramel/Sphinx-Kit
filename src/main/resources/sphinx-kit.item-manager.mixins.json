@@ -28,6 +28,7 @@
 		"LootCommandMixin",
 		"LootTableFillMixin",
 		"PiglinAiMixin",
+		"PlayerDeathDropsMixin",
 		"PlayerInteractMixin",
 		"ServerGamePacketListenerMixin",
 		"ServerPlayerGameModeMixin",

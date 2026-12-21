@@ -5,6 +5,7 @@ import net.caramel.sk.modules.soulbook.SoulbookClaims;
 import net.caramel.sk.modules.soulbook.Soulbooks;
 import net.caramel.sk.testkit.SkTestKit.Checks;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
@@ -12,6 +13,9 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.Filterable;
 import net.minecraft.util.Prediction;
 import net.minecraft.world.SimpleContainer;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.dolphin.Dolphin;
@@ -79,6 +83,8 @@ final class SoulbookScenarios {
 			case "sb-fire" -> run.fire();
 			case "sb-burning" -> run.untilDeath(true);
 			case "sb-drowning" -> run.untilDeath(false);
+			case "sb-protected-burning" -> run.protection(new BlockPos(4, 1, 5), MobEffects.WATER_BREATHING, MobEffects.FIRE_RESISTANCE);
+			case "sb-protected-drowning" -> run.protection(new BlockPos(19, 0, 5), MobEffects.FIRE_RESISTANCE, MobEffects.WATER_BREATHING);
 			case "sb-fire-offline" -> run.popsOut(new BlockPos(4, 1, 5), "fire");
 			case "sb-lava-offline" -> run.popsOut(new BlockPos(12, 0, 5), "lava");
 			case "sb-water" -> run.water();
@@ -234,6 +240,33 @@ final class SoulbookScenarios {
 		};
 	}
 
+	/** The matching effect holds the curse off only while it lasts. Leaves Soul dead. */
+	private Watch protection(BlockPos hazard, Holder<MobEffect> wrong, Holder<MobEffect> right) {
+		ServerPlayer signer = soul();
+		boolean burning = right == MobEffects.FIRE_RESISTANCE;
+		throwAt(Vec3.atBottomCenterOf(base.offset(hazard)));
+		// Drowning first hurts once the air has run out, by which time burning would have killed.
+		int drinkAt = burning ? 100 : 400;
+		float[] protectedHealth = new float[1];
+		return elapsed -> {
+			if (elapsed == 20) signer.addEffect(new MobEffectInstance(wrong, 1200));
+			if (elapsed == drinkAt) {
+				checks.check("the other potion does not protect", cursed(signer) && signer.getHealth() < signer.getMaxHealth(), "health " + signer.getHealth());
+				protectedHealth[0] = signer.getHealth();
+				signer.addEffect(new MobEffectInstance(right, 200));
+			}
+			if (elapsed == drinkAt + 190) {
+				checks.check("the matching potion stops the damage", signer.isAlive() && signer.getHealth() == protectedHealth[0] && !signer.isOnFire(),
+						"health " + signer.getHealth() + " of " + protectedHealth[0]);
+				checks.check("the curse outlasts the potion", cursed(signer), "lifted");
+				if (!burning) checks.check("air refills under the potion", signer.getAirSupply() == signer.getMaxAirSupply(), "air " + signer.getAirSupply());
+			}
+			if (elapsed < drinkAt + 200 || signer.isAlive() && elapsed < 1300) return false;
+			checks.check("the curse kills once the potion runs out", signer.isDeadOrDying() && !cursed(signer), "health " + signer.getHealth());
+			return true;
+		};
+	}
+
 	/** The offline signer's book leaves the fire or lava, settles, stays put and despawns as usual. */
 	private Watch popsOut(BlockPos from, String hazard) {
 		ItemEntity book = throwAt(Vec3.atBottomCenterOf(base.offset(from)));
@@ -274,13 +307,11 @@ final class SoulbookScenarios {
 
 	private Watch water() {
 		ItemEntity book = throwAt(Vec3.atCenterOf(base.offset(19, 0, 5)));
-		int[] wet = new int[1];
 		return elapsed -> {
-			if (book.isInWater()) wet[0]++;
-			if (!cursed(soul()) && elapsed < 200) return false;
-			checks.check("the book stays afloat after 3 seconds in water", book.isAlive() && book.isInWater() && book.hasPickUpDelay() && Math.abs(wet[0] - 60) <= 2, "in water for " + wet[0] + " ticks");
+			if (!book.isInWater() && elapsed < 20) return false;
+			checks.check("drowning starts on the signer on the first wet tick", book.isInWater() && cursed(soul()) && !cursed(thrower()), "tick " + elapsed);
+			checks.check("the drowning book stays afloat", book.isAlive() && book.hasPickUpDelay(), "gone or collectible");
 			checks.check("a hopper cannot take the drowning book", !HopperBlockEntity.addItem(new SimpleContainer(1), book), "collected");
-			checks.check("the drowning curse starts on the signer", cursed(soul()) && !cursed(thrower()), "not cursed");
 			return true;
 		};
 	}

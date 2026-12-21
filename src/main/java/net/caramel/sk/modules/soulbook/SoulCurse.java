@@ -2,10 +2,13 @@ package net.caramel.sk.modules.soulbook;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import net.minecraft.core.Holder;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.util.StringRepresentable;
 import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.damagesource.DamageTypes;
+import net.minecraft.world.effect.MobEffect;
+import net.minecraft.world.effect.MobEffects;
 
 import java.util.Optional;
 
@@ -17,8 +20,8 @@ import java.util.Optional;
  */
 record SoulCurse(Kind kind, Optional<String> thrower, int air) {
 	enum Kind implements StringRepresentable {
-		BURN("burn", "burnt", DamageTypes.ON_FIRE, 1.0F),
-		DROWN("drown", "drowned", DamageTypes.DROWN, 2.0F);
+		BURN("burn", "burnt", DamageTypes.ON_FIRE, 1.0F, MobEffects.FIRE_RESISTANCE),
+		DROWN("drown", "drowned", DamageTypes.DROWN, 2.0F, MobEffects.WATER_BREATHING);
 
 		private static final Codec<Kind> CODEC = StringRepresentable.fromEnum(Kind::values);
 
@@ -26,12 +29,14 @@ record SoulCurse(Kind kind, Optional<String> thrower, int air) {
 		final String deathVerb;
 		final ResourceKey<DamageType> damageType;
 		final float damagePerSecond;
+		final Holder<MobEffect> protection;
 
-		Kind(String id, String deathVerb, ResourceKey<DamageType> damageType, float damagePerSecond) {
+		Kind(String id, String deathVerb, ResourceKey<DamageType> damageType, float damagePerSecond, Holder<MobEffect> protection) {
 			this.id = id;
 			this.deathVerb = deathVerb;
 			this.damageType = damageType;
 			this.damagePerSecond = damagePerSecond;
+			this.protection = protection;
 		}
 
 		@Override

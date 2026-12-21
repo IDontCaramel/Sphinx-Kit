@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.OptionalInt;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -88,6 +89,16 @@ class ItemManagerSettingsTest {
 		String text = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), Identifier.parse("minecraft:heavy_core"), ItemRule.DEFAULT.withChance(10)));
 		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:heavy_core\"]\nchance = 10.0\n", text);
 		assertEquals(10.0, parse(text).rule(Identifier.parse("minecraft:heavy_core")).chance());
+	}
+
+	@Test
+	void protectionIsSavedAndRead() throws Exception {
+		String on = TomlText.apply(EXAMPLE, List.of(ItemManagerSettings.protectEdit(ItemCategory.ARMOR, true)));
+		assertEquals(EXAMPLE + "\n[item-manager.protect]\narmor = true\n", on);
+		assertEquals(Set.of(ItemCategory.ARMOR), parse(on).protectedCategories());
+		String off = TomlText.apply(on, List.of(ItemManagerSettings.protectEdit(ItemCategory.ARMOR, false)));
+		assertEquals(Set.of(), parse(off).protectedCategories());
+		assertEquals(2, TestModules.problems("item-manager", "[item-manager.protect]\narmour = true\ntools = 1\n").size());
 	}
 
 	@Test

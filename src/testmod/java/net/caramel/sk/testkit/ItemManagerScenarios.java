@@ -18,6 +18,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.animal.chicken.Chicken;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.piglin.Piglin;
@@ -85,6 +86,7 @@ final class ItemManagerScenarios {
 			case "im-collect" -> collect(level, base, checks);
 			case "im-guard" -> guard(level, base, checks);
 			case "im-enchant" -> enchant(server, level, base, checks);
+			case "im-protect" -> protect(level, base, checks);
 			case "im-perf" -> perf(level, base, checks);
 			case "im-load" -> startLoad(server, level, base, checks);
 			default -> {
@@ -335,6 +337,34 @@ final class ItemManagerScenarios {
 				.nonEmptyItemCopyStream().filter(stack -> stack.is(Items.DIAMOND)).mapToInt(ItemStack::getCount).sum()).sum();
 		checks.check("a broken filled shulker box keeps its contents unscaled", boxCount == 1 && inside == 5, boxCount + " boxes holding " + inside);
 		boxes.forEach(ItemEntity::discard);
+	}
+
+	/** Expects {@code /im protect} to be on for armor and tools only. */
+	private static void protect(ServerLevel level, BlockPos base, Checks checks) {
+		TestPlayer victim = player(level, "Protected", base.offset(0, 0, 12));
+		clearDrops(level, victim.blockPosition());
+		var inventory = victim.getInventory();
+		victim.setItemSlot(EquipmentSlot.CHEST, new ItemStack(Items.ELYTRA));
+		victim.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+		victim.setItemSlot(EquipmentSlot.FEET, enchanted(level, Items.IRON_BOOTS, Enchantments.VANISHING_CURSE, 1));
+		inventory.setItem(3, new ItemStack(Items.DIAMOND_PICKAXE));
+		inventory.setItem(4, new ItemStack(Items.DIAMOND_SWORD));
+		inventory.setItem(20, new ItemStack(Items.DIAMOND, 5));
+		victim.die(level.damageSources().genericKill());
+
+		int swords = collectDrops(level, victim.blockPosition(), Items.DIAMOND_SWORD, 4);
+		int diamonds = collectDrops(level, victim.blockPosition(), Items.DIAMOND, 4);
+		checks.check("unprotected items drop on death", swords == 1 && diamonds == 5, swords + " swords, " + diamonds + " diamonds");
+		boolean leftovers = !level.getEntitiesOfClass(ItemEntity.class, new AABB(victim.blockPosition()).inflate(4)).isEmpty();
+		checks.check("protected items do not drop on death", !leftovers, describeDrops(level, victim.blockPosition()));
+
+		TestPlayer respawned = player(level, "Protected", base.offset(0, 0, 12));
+		respawned.restoreFrom(victim, false);
+		checks.check("protected items return in their slots", respawned.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)
+				&& respawned.getItemBySlot(EquipmentSlot.OFFHAND).is(Items.SHIELD)
+				&& respawned.getInventory().getItem(3).is(Items.DIAMOND_PICKAXE), respawned.getInventory().toString());
+		checks.check("dropped and vanishing items do not return", respawned.getItemBySlot(EquipmentSlot.FEET).isEmpty()
+				&& held(respawned, Items.DIAMOND_SWORD) == 0 && held(respawned, Items.DIAMOND) == 0, "still held");
 	}
 
 	/** Vaults, trial spawners, bartering and brushing, which each roll loot through their own code. */
