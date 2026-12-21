@@ -14,23 +14,9 @@ Each module can be disabled.
 
 ## Install
 
-Requires Java 25+, Fabric Loader 0.20.1+ and Fabric API 0.169.4+26.4.
+Requires Java 25+, Fabric Loader 0.20.1 or above, and Fabric API.
 
-1. Stop the server and [back up its data](#updates-and-backups).
-2. Run the [build script](scripts/build.sh) with Git and JDK 25+ installed:
-
-   ```sh
-   ./scripts/build.sh
-   ```
-
-   Each run fetches and builds the latest default branch from GitHub. The installable jar is `build/latest/sphinx-kit.jar`.
-
-3. Remove any previous Sphinx Kit jar and standalone Locksmith, Sentinel or Are You Dense jars from `mods/`.
-4. Copy `build/latest/sphinx-kit.jar` and Fabric API into `mods/`, then start the server.
-
-Settings live in `config/sphinx-kit/sphinx-kit.toml`. Use `/sphinx-kit status` to check them and `/sphinx-kit reload` to apply changes. Module switches require a restart.
-
-See the [quick guide](#quick-guide) below for setup and commands.
+You can download a compiled version of the mod [here](https://github.com/IDontCaramel/Sphinx-Kit/releases).
 
 ## Development
 
@@ -42,13 +28,7 @@ Build your local checkout with JDK 25+:
 
 The installable jar is `build/libs/sphinx-kit-<version>.jar`. Run `./gradlew test` for unit tests.
 
-## License
-
-[MIT](LICENSE). Bundled code retains its original license notices.
-
-## Quick guide
-
-### Configuration
+## Configuration
 
 Start the server once to create `config/sphinx-kit/sphinx-kit.toml`. Edit the generated settings, then run `/sphinx-kit reload`. Run `/sphinx-kit status` to check for errors.
 
@@ -58,7 +38,7 @@ For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply th
 
 Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both count the owner. A new town is disbanded if it does not reach `min_players` within 1 hour. The hour keeps running while the server is off. A settings file from an earlier version has no `[towns]` table. The defaults apply until you add one.
 
-### Commands
+## Commands
 
 | Command | Use |
 | --- | --- |
@@ -91,15 +71,7 @@ Place a prepared shop chest and open it to stock items and collect payment. Othe
 
 Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
 
-### Lockout
-
-All dimensions start unlocked. Locks apply to the destination of Nether and End portals. For example, `/lockout lock overworld` stops players returning from the Nether through a portal. Players already in the Overworld can stay there and can leave for any unlocked destination. Commands and ordinary respawns are unaffected.
-
-Locks and bypasses are saved with the world. The Lockout whitelist follows player UUIDs and is separate from the server login whitelist. Operators need a bypass to enter locked dimensions too.
-
-The server appends each blocked attempt to `<world>/data/sphinx-kit/lockout_logs` with the UTC time, player name and destination. The file keeps the full history.
-
-### Soulbooks
+## Soulbooks
 
 Sign a book and quill with the title `soulbook`, or rename a signed book to `soulbook` in an anvil. Capital letters and the book's contents do not matter. The book is now bound to the player who signed it, and anyone can carry it.
 
@@ -111,16 +83,10 @@ A curse continues after a logout or a server restart. The signer cannot heal whi
 
 While the signer is offline or dead, or already cursed, fire throws the book back out and water leaves it floating. A book on the ground stays in place and blinks until it despawns while the signer is offline, dead or in another dimension.
 
-### Permissions
-
-With no permissions mod, selling and towns are available to everyone, shop administration, ore settings, item rules, Lockout commands and disbanding any town require operator level 2, timed bans default to level 3, and Sphinx administration defaults to level 4.
+## Permissions
 
 With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit`, `sphinx-kit.towns.admin` or `sphinx-kit.lockout.admin` as needed.
 
-### Updates and backups
+## License
 
-Stop the server before backing up the world, `config/sphinx-kit/`, `config/sentinel/`, `whitelist.json` and `banned-players.json`. Keep any old standalone configuration files when migrating.
-
-To update, rerun `./scripts/build.sh` and replace the old Sphinx Kit jar with `build/latest/sphinx-kit.jar` while the server is stopped. Start it and run `/sphinx-kit status`. Test upgrades on a copy first. To roll back, restore the matching jar, configuration and world backup together.
-
-Use `/sphinx-kit` or `/sk` for toolkit commands. Settings live in `config/sphinx-kit/sphinx-kit.toml`, and permission nodes start with `sphinx-kit.`. Existing `config/sphinx/sphinx.toml` settings are copied on first startup; the original file stays intact. Earlier split configs and `sphinx.*` permissions remain supported for upgrades.
+[MIT](LICENSE). Bundled code retains its original license notices.
