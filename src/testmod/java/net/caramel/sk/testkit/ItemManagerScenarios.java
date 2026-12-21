@@ -20,6 +20,8 @@ import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.animal.chicken.Chicken;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.piglin.Piglin;
+import net.minecraft.world.entity.monster.piglin.PiglinAi;
 import net.minecraft.world.entity.npc.villager.Villager;
 import net.minecraft.world.entity.projectile.FishingHook;
 import net.minecraft.world.inventory.AbstractContainerMenu;
@@ -43,15 +45,21 @@ import net.minecraft.world.item.trading.MerchantOffer;
 import net.minecraft.world.item.trading.MerchantOffers;
 import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.BrushableBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
+import net.minecraft.world.level.block.entity.TrialSpawnerBlockEntity;
+import net.minecraft.world.level.block.entity.vault.VaultBlockEntity;
+import net.minecraft.world.level.block.entity.vault.VaultConfig;
 import net.minecraft.world.level.storage.loot.LootTable;
 import net.minecraft.world.phys.AABB;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 
 /**
  * Item Manager checks on a real server. The smoke script sets the rules with {@code /im} first; each
@@ -69,6 +77,8 @@ final class ItemManagerScenarios {
 			case "im-prepare" -> prepare(level, base, checks);
 			case "im-perms" -> perms(server, level, base, checks);
 			case "im-loot" -> loot(server, level, base, checks);
+			case "im-sources" -> sources(level, base, checks);
+			case "im-chances" -> chances(level, base, checks);
 			case "im-limits" -> limits(level, base, checks);
 			case "im-shop" -> shop(level, base.offset(20, 0, 0), checks);
 			case "im-storage" -> storage(level, base, checks);
@@ -325,6 +335,101 @@ final class ItemManagerScenarios {
 				.nonEmptyItemCopyStream().filter(stack -> stack.is(Items.DIAMOND)).mapToInt(ItemStack::getCount).sum()).sum();
 		checks.check("a broken filled shulker box keeps its contents unscaled", boxCount == 1 && inside == 5, boxCount + " boxes holding " + inside);
 		boxes.forEach(ItemEntity::discard);
+	}
+
+	/** Vaults, trial spawners, bartering and brushing, which each roll loot through their own code. */
+	private static void sources(ServerLevel level, BlockPos base, Checks checks) {
+		int expected = (int) (4 * rate("minecraft:diamond"));
+		TestPlayer looter = player(level, "Looter", base.offset(0, 0, 20));
+
+		int vault = count(vaultLoot(level, base, looter, "sktest:four_diamonds"), Items.DIAMOND);
+		checks.check("vault loot scales", vault == expected, vault + " diamonds");
+
+		BlockPos spawnerPos = base.offset(8, 0, 20);
+		level.setBlockAndUpdate(spawnerPos, Blocks.TRIAL_SPAWNER.defaultBlockState());
+		clearDrops(level, spawnerPos);
+		((TrialSpawnerBlockEntity) level.getBlockEntity(spawnerPos)).getTrialSpawner().ejectReward(level, spawnerPos, lootKey("sktest:four_diamonds"));
+		int reward = collectDrops(level, spawnerPos, Items.DIAMOND, 3);
+		checks.check("trial spawner rewards scale", reward == expected, reward + " diamonds");
+		level.setBlockAndUpdate(spawnerPos, Blocks.AIR.defaultBlockState());
+
+		Piglin piglin = EntityTypes.PIGLIN.create(level, EntitySpawnReason.COMMAND);
+		@SuppressWarnings("unchecked")
+		List<ItemStack> barter = (List<ItemStack>) invoke(PiglinAi.class, null, "getBarterResponseItems", piglin);
+		checks.check("bartering scales", count(barter, Items.DIAMOND) == expected, barter.toString());
+
+		int brushed = count(brush(level, base.offset(14, 0, 20), looter, "sktest:four_diamonds"), Items.DIAMOND);
+		checks.check("brushed loot scales", brushed == expected, brushed + " diamonds");
+	}
+
+	/** Each roll of the test table has a 5% chance of a diamond, and each ominous vault a 7.5% chance of a heavy core. */
+	private static void chances(ServerLevel level, BlockPos base, Checks checks) {
+		double chance = ItemManagerModule.settings().rule(Identifier.parse("minecraft:diamond")).chance();
+		TestPlayer looter = player(level, "Looter", base.offset(0, 0, 20));
+		BlockPos chestPos = base.offset(0, 0, 24);
+		int rolls = 200;
+		int vaults = 0;
+		int chests = 0;
+		int brushed = 0;
+		int cores = 0;
+		boolean single = true;
+		for (int i = 0; i < rolls; i++) {
+			List<ItemStack> loot = vaultLoot(level, base, looter, "sktest:rare_diamond");
+			single &= loot.size() <= 1;
+			vaults += count(loot, Items.DIAMOND);
+			ChestBlockEntity chest = chest(level, chestPos);
+			chest.setLootTable(lootKey("sktest:rare_diamond"), i + 1L);
+			chest.unpackLootTable(looter);
+			chests += chest.countItem(Items.DIAMOND);
+			brushed += count(brush(level, base.offset(14, 0, 20), looter, "sktest:rare_diamond"), Items.DIAMOND);
+			cores += count(vaultLoot(level, base, looter, "minecraft:chests/trial_chambers/reward_ominous"), Items.HEAVY_CORE);
+		}
+		int[] seen = {vaults, chests, brushed, cores};
+		boolean ok = Arrays.stream(seen).allMatch(found -> chance == 0 ? found == 0 : chance == 1 ? found > 0 && found < 50 : found >= 190);
+		checks.check("chance " + chance + " applies to vaults, chests, brushing and heavy cores", ok, Arrays.toString(seen) + " of " + rolls);
+		checks.check("extra tries replace the roll instead of adding to it", single, "a vault gave several stacks");
+
+		BlockPos stonePos = base.offset(8, 0, 24);
+		clearDrops(level, stonePos);
+		level.setBlockAndUpdate(stonePos, Blocks.STONE.defaultBlockState());
+		looter.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.IRON_PICKAXE));
+		looter.gameMode.destroyBlock(stonePos);
+		checks.check("a chance never adds an item to loot without it", collectDrops(level, stonePos, Items.DIAMOND, 3) == 0, "stone dropped diamonds");
+		clearDrops(level, stonePos);
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<ItemStack> vaultLoot(ServerLevel level, BlockPos at, TestPlayer looter, String table) {
+		ItemStack key = new ItemStack(Items.OMINOUS_TRIAL_KEY);
+		VaultConfig config = new VaultConfig(lootKey(table), 4, 4.5, key, Optional.empty());
+		return (List<ItemStack>) invoke(VaultBlockEntity.Server.class, null, "resolveItemsToEject", level, config, at, looter, key);
+	}
+
+	/** Brushes one suspicious sand block to completion and returns what fell out. */
+	private static List<ItemStack> brush(ServerLevel level, BlockPos at, TestPlayer player, String table) {
+		level.setBlockAndUpdate(at, Blocks.SUSPICIOUS_SAND.defaultBlockState());
+		BrushableBlockEntity sand = (BrushableBlockEntity) level.getBlockEntity(at);
+		sand.setLootTable(lootKey(table), 0L);
+		invoke(BrushableBlockEntity.class, sand, "dropContent", level, player, new ItemStack(Items.BRUSH));
+		level.setBlockAndUpdate(at, Blocks.AIR.defaultBlockState());
+		List<ItemEntity> drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(at).inflate(3));
+		List<ItemStack> stacks = drops.stream().map(drop -> drop.getItem().copy()).toList();
+		drops.forEach(ItemEntity::discard);
+		return stacks;
+	}
+
+	private static int count(List<ItemStack> stacks, Item item) {
+		return stacks.stream().filter(stack -> stack.is(item)).mapToInt(ItemStack::getCount).sum();
+	}
+
+	private static Object invoke(Class<?> owner, Object target, String name, Object... arguments) {
+		try {
+			Method method = Arrays.stream(owner.getDeclaredMethods()).filter(found -> found.getName().equals(name)).findFirst().orElseThrow();
+			method.setAccessible(true);
+			return method.invoke(target, arguments);
+		} catch (ReflectiveOperationException e) {
+			throw new IllegalStateException(e);
+		}
 	}
 
 	private static ResourceKey<LootTable> lootKey(String id) {

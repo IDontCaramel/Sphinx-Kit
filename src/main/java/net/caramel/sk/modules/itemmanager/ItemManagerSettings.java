@@ -37,6 +37,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 				settings.rules().forEach((id, rule) -> {
 					var written = table.table("items").table(id.toString());
 					if (rule.rate() != 1.0) written.put("rate", rule.rate());
+					if (rule.chance() != 1.0) written.put("chance", rule.chance());
 					rule.limit().ifPresent(limit -> written.put("limit", limit));
 					if (!rule.enchant()) written.put("enchant", false);
 				});
@@ -78,19 +79,22 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 	}
 
 	private static ItemRule rule(SettingsTable table) throws SettingsException {
-		table.allowOnly(Set.of("rate", "limit", "enchant"));
-		double rate = 1.0;
-		JsonNode raw = table.raw().path("rate");
-		if (!raw.isMissingNode()) {
-			if (!raw.isNumber() || !Double.isFinite(raw.doubleValue()) || raw.doubleValue() < 0 || raw.doubleValue() > RuleValues.MAX_RATE) {
-				throw table.problem("rate", "must be a number from 0 to 100");
-			}
-			rate = raw.doubleValue() == 0 ? 0.0 : raw.doubleValue();
-		}
+		table.allowOnly(Set.of("rate", "chance", "limit", "enchant"));
+		double rate = multiplier(table, "rate", RuleValues.MAX_RATE);
+		double chance = multiplier(table, "chance", RuleValues.MAX_CHANCE);
 		OptionalInt limit = table.has("limit")
 				? OptionalInt.of(table.integer("limit", 0, 0, Integer.MAX_VALUE, "must be a whole number of at least 0"))
 				: OptionalInt.empty();
-		return new ItemRule(rate, limit, table.bool("enchant", true));
+		return new ItemRule(rate, chance, limit, table.bool("enchant", true));
+	}
+
+	private static double multiplier(SettingsTable table, String key, double max) throws SettingsException {
+		JsonNode raw = table.raw().path(key);
+		if (raw.isMissingNode()) return 1.0;
+		if (!raw.isNumber() || !Double.isFinite(raw.doubleValue()) || raw.doubleValue() < 0 || raw.doubleValue() > max) {
+			throw table.problem(key, "must be a number from 0 to " + (int) max);
+		}
+		return raw.doubleValue() == 0 ? 0.0 : raw.doubleValue();
 	}
 
 	/**
@@ -106,6 +110,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, M
 		List<String> table = List.of("item-manager", "items", key);
 		List<TomlEdit> edits = new ArrayList<>();
 		edits.add(next.rate() == 1.0 ? new TomlEdit.Remove(table, "rate") : new TomlEdit.Put(table, "rate", next.rate()));
+		edits.add(next.chance() == 1.0 ? new TomlEdit.Remove(table, "chance") : new TomlEdit.Put(table, "chance", next.chance()));
 		edits.add(next.limit().isPresent() ? new TomlEdit.Put(table, "limit", next.limit().getAsInt()) : new TomlEdit.Remove(table, "limit"));
 		edits.add(next.enchant() ? new TomlEdit.Remove(table, "enchant") : new TomlEdit.Put(table, "enchant", false));
 		if (next.isDefault()) edits.add(new TomlEdit.DropEmptyTable(table));

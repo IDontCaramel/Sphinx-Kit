@@ -2,9 +2,11 @@ package net.caramel.sk.modules.itemmanager.mixin;
 
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import com.llamalad7.mixinextras.sugar.Share;
 import com.llamalad7.mixinextras.sugar.ref.LocalRef;
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import net.caramel.sk.modules.itemmanager.LootChances;
 import net.caramel.sk.modules.itemmanager.LootScaling;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
@@ -27,11 +29,11 @@ abstract class LootTableFillMixin {
 	@WrapOperation(method = "fill", at = @At(value = "INVOKE",
 			target = "Lnet/minecraft/world/level/storage/loot/LootTable;getRandomItems(Lnet/minecraft/world/level/storage/loot/LootContext;)Lit/unimi/dsi/fastutil/objects/ObjectArrayList;"))
 	private ObjectArrayList<ItemStack> sk$scaleContainerLoot(LootTable table, LootContext context, Operation<ObjectArrayList<ItemStack>> original,
-			@Share("bonus") LocalRef<List<ItemStack>> bonus) {
-		ObjectArrayList<ItemStack> rolled = original.call(table, context);
+			@Local(argsOnly = true) LootParams params, @Share("bonus") LocalRef<List<ItemStack>> bonus) {
+		List<ItemStack> rolled = LootChances.apply(table, params, original.call(table, context), context.getRandom());
 		LootScaling.ContainerLoot split = LootScaling.splitForContainer(rolled, context.getRandom());
 		bonus.set(split.bonus());
-		return split.ordinary() == rolled ? rolled : new ObjectArrayList<>(split.ordinary());
+		return LootScaling.asArrayList(split.ordinary());
 	}
 
 	@Inject(method = "fill", at = @At("RETURN"))

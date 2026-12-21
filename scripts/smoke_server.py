@@ -1252,6 +1252,7 @@ def phase_item_manager():
     for command, error in (("im rates diamond -1", r"rate -1 cannot be negative"),
                            ("im rates diamond NaN", r"rate NaN must be a finite number"),
                            ("im rates diamond 101", r"rate 101 exceeds the maximum of 100"),
+                           ("im chance diamond 101", r"chance 101 exceeds the maximum of 100"),
                            ("im limit diamond 1.5", r'limit "1\.5" must be a whole number'),
                            ("im limit diamond 2147483648", r"limit 2147483648 exceeds the maximum"),
                            ("im limit diamond -3", r"limit -3 cannot be negative"),
@@ -1263,7 +1264,7 @@ def phase_item_manager():
     settings = im_settings(server)
     expect(phase, "the file holds only the overrides", settings.get("items") == {
         "minecraft:diamond": {"rate": 2.0}, "minecraft:diamond_sword": {"enchant": False}}, str(settings))
-    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, limits 0, enchanting blocked 1\)")
+    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, chances 0, limits 0, enchanting blocked 1\)")
 
     saved = server.settings_file.read_text()
     server.set_table("item-manager", {"count_bundle_contents": True, "count_shulker_contents": True, "items": {"diamond": {"rate": -5}}})
@@ -1279,7 +1280,7 @@ def phase_item_manager():
     server.clean_shutdown(phase, "rules edited")
 
     server.start()
-    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, limits 0, enchanting blocked 1\)")
+    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, chances 0, limits 0, enchanting blocked 1\)")
     record(phase, "rules survive a restart", True)
 
     # IM-1 performance: edits and reloads while a player works a chest.
@@ -1299,6 +1300,18 @@ def phase_item_manager():
     server.cmd("im rates diamond 1", r"minecraft:diamond: rate 1\.0")
     server.cmd("im rates chicken 1", r"minecraft:chicken: rate 1\.0")
     server.cmd("im rates shulker_box 1", r"minecraft:shulker_box: rate 1\.0")
+
+    # The remaining loot sources at three rates, then chances.
+    for rate in ("0", "1", "2"):
+        server.cmd(f"im rates diamond {rate}", r"minecraft:diamond: rate")
+        server.testkit(phase, "im-sources", timeout=300)
+    server.cmd("im rates diamond 1", r"minecraft:diamond: rate 1\.0")
+    for chance in ("0", "1", "100"):
+        server.cmd(f"im chance diamond {chance}", r"minecraft:diamond: chance")
+        server.cmd(f"im chance heavy_core {chance}", r"minecraft:heavy_core: chance")
+        server.testkit(phase, "im-chances", timeout=300)
+    server.cmd("im chance diamond 1", r"minecraft:diamond: chance 1\.0")
+    server.cmd("im chance heavy_core 1", r"minecraft:heavy_core: chance 1\.0")
 
     # IM-3. Caps on diamonds, planks, logs and water buckets, at plank and diamond rates 0 and 2.
     for item, cap in (("diamond", 16), ("oak_planks", 16), ("oak_log", 16), ("water_bucket", 0)):

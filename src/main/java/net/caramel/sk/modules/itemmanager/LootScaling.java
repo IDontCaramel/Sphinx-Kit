@@ -1,5 +1,6 @@
 package net.caramel.sk.modules.itemmanager;
 
+import it.unimi.dsi.fastutil.objects.ObjectArrayList;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
@@ -8,6 +9,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.Bees;
 import net.minecraft.world.item.component.BundleContents;
 import net.minecraft.world.item.component.ItemContainerContents;
+import net.minecraft.world.level.storage.loot.LootParams;
+import net.minecraft.world.level.storage.loot.LootTable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,7 +19,7 @@ import java.util.function.DoubleSupplier;
 
 /**
  * Scales newly generated loot by each item's rate, once, after the loot table and its modifiers ran.
- * Callers pass only block, mob, fishing and container loot, never possessions or command output.
+ * Callers pass only loot a table just generated for players, never possessions or command output.
  */
 public final class LootScaling {
 	/** One generated stack never grows past this many items: a full stack of 64 at the maximum rate. */
@@ -78,6 +81,16 @@ public final class LootScaling {
 			output.accept(template.copyWithCount(count));
 			total -= count;
 		}
+	}
+
+	/** Applies chances, then rates, to one finished roll of {@code table}. Returns the same list when nothing changes. */
+	public static ObjectArrayList<ItemStack> generate(LootTable table, LootParams params, ObjectArrayList<ItemStack> rolled) {
+		RandomSource random = params.getLevel().getRandom();
+		return asArrayList(scale(LootChances.apply(table, params, rolled, random), random));
+	}
+
+	public static ObjectArrayList<ItemStack> asArrayList(List<ItemStack> stacks) {
+		return stacks instanceof ObjectArrayList<ItemStack> list ? list : new ObjectArrayList<>(stacks);
 	}
 
 	/** Scales a finished list of drops. Returns the same list when nothing changes. */

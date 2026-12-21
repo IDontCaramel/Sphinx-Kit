@@ -230,7 +230,7 @@ class ConfigStoreTest {
 				.replace("[sentinel]\nenabled = true", "[sentinel]\nenabled = false # pending restart");
 		Files.writeString(file(), annotated);
 
-		assertNull(itemEdit(store, Identifier.parse("minecraft:elytra"), new ItemRule(1.0, OptionalInt.of(1), true)));
+		assertNull(itemEdit(store, Identifier.parse("minecraft:elytra"), new ItemRule(1.0, 1.0, OptionalInt.of(1), true)));
 		assertNull(store.edit("sentinel", section -> List.of(new TomlEdit.Put(List.of("sentinel", "whitelist"), "channel_id", "223456789012345678"))));
 		String edited = Files.readString(file());
 		assertEquals(annotated.replace("\nchannel_id = \"\"", "\nchannel_id = \"223456789012345678\"")
@@ -265,14 +265,14 @@ class ConfigStoreTest {
 		ConfigStore store = start();
 		String before = Files.readString(file());
 		io.failReplace = true;
-		String error = itemEdit(store, Identifier.parse("minecraft:diamond"), new ItemRule(2.0, OptionalInt.empty(), true));
+		String error = itemEdit(store, Identifier.parse("minecraft:diamond"), new ItemRule(2.0, 1.0, OptionalInt.empty(), true));
 		assertEquals("could not save config/sphinx-kit/sphinx-kit.toml: simulated failed move", error);
 		assertEquals(before, Files.readString(file()));
 		assertEquals(ItemManagerSettings.DEFAULT, items.current);
 		assertEquals(List.of(), items.applied);
 		assertEquals(List.of("sphinx-kit/sphinx-kit.toml"), files());
 		io.failReplace = false;
-		assertNull(itemEdit(store, Identifier.parse("minecraft:diamond"), new ItemRule(2.0, OptionalInt.empty(), true)));
+		assertNull(itemEdit(store, Identifier.parse("minecraft:diamond"), new ItemRule(2.0, 1.0, OptionalInt.empty(), true)));
 	}
 
 	@Test
@@ -334,7 +334,7 @@ class ConfigStoreTest {
 				go.await();
 				for (int i = 0; i < editsEach; i++) {
 					Identifier id = Identifier.parse("minecraft:item_" + writer + "_" + i);
-					String error = itemEdit(store, id, new ItemRule(1.0, OptionalInt.of(writer * 100 + i), true));
+					String error = itemEdit(store, id, new ItemRule(1.0, 1.0, OptionalInt.of(writer * 100 + i), true));
 					if (error != null) throw new AssertionError(error);
 				}
 				return null;

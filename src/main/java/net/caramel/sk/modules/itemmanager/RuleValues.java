@@ -5,23 +5,30 @@ public final class RuleValues {
 	/** The largest accepted rate. It bounds one generated stack of 64 at 6,400 items. */
 	public static final double MAX_RATE = 100.0;
 
+	/** The largest accepted chance. It bounds one roll at 99 extra tries. */
+	public static final double MAX_CHANCE = 100.0;
+
 	private RuleValues() {
 	}
 
 	public static double rate(String raw) {
+		return multiplier("rate", raw, MAX_RATE);
+	}
+
+	public static double chance(String raw) {
+		return multiplier("chance", raw, MAX_CHANCE);
+	}
+
+	private static double multiplier(String name, String raw, double max) {
 		double value;
 		try {
 			value = Double.parseDouble(raw);
 		} catch (NumberFormatException e) {
-			throw new IllegalArgumentException("rate \"" + raw + "\" is not a number");
+			throw new IllegalArgumentException(name + " \"" + raw + "\" is not a number");
 		}
-		return rate(value, raw);
-	}
-
-	public static double rate(double value, String shown) {
-		if (!Double.isFinite(value)) throw new IllegalArgumentException("rate " + shown + " must be a finite number");
-		if (value < 0) throw new IllegalArgumentException("rate " + shown + " cannot be negative");
-		if (value > MAX_RATE) throw new IllegalArgumentException("rate " + shown + " exceeds the maximum of " + (int) MAX_RATE);
+		if (!Double.isFinite(value)) throw new IllegalArgumentException(name + " " + raw + " must be a finite number");
+		if (value < 0) throw new IllegalArgumentException(name + " " + raw + " cannot be negative");
+		if (value > max) throw new IllegalArgumentException(name + " " + raw + " exceeds the maximum of " + (int) max);
 		return value == 0 ? 0.0 : value;
 	}
 

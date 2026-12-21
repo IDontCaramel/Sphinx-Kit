@@ -21,7 +21,7 @@ import java.util.function.UnaryOperator;
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
-/** {@code /im rates|limit|enchant}: edit the server-wide rule for one item. */
+/** {@code /im rates|chance|limit|enchant}: edit the server-wide rule for one item. */
 final class ItemManagerCommands {
 	private static final SuggestionProvider<CommandSourceStack> ITEMS = SuggestionProviders.serverOnly(
 			(server, context, builder) -> SuggestionContext.suggestResource(BuiltInRegistries.ITEM.keySet(), builder));
@@ -35,6 +35,9 @@ final class ItemManagerCommands {
 				.then(literal("rates").then(item().then(argument("rate", StringArgument.word())
 						.executes(context -> edit(context, "rate", RuleValues::rate,
 								rate -> rule -> rule.withRate(rate), rule -> "rate " + rule.rate())))))
+				.then(literal("chance").then(item().then(argument("chance", StringArgument.word())
+						.executes(context -> edit(context, "chance", RuleValues::chance,
+								chance -> rule -> rule.withChance(chance), rule -> "chance " + rule.chance())))))
 				.then(literal("limit").then(item()
 						.then(literal("reset").executes(context -> change(context,
 								rule -> rule.withLimit(OptionalInt.empty()), rule -> "no limit")))

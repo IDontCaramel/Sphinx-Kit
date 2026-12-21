@@ -1,0 +1,4 @@
+{
+  "type": "minecraft:barter",
+  "pools": [{ "rolls": 1, "entries": [{ "type": "minecraft:loot_table", "value": "sktest:four_diamonds_any" }] }]
+}

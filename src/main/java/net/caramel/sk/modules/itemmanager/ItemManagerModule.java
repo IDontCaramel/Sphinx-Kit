@@ -14,9 +14,11 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
-/** Per-item loot rates, survival inventory limits and enchanting rules. */
+/** Per-item loot rates and chances, survival inventory limits and enchanting rules. */
 public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	public static final Logger LOGGER = LoggerFactory.getLogger("sphinx-kit/item-manager");
 
@@ -28,6 +30,13 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	private static volatile ItemManagerSettings active;
 	private static volatile boolean limited;
 	private static volatile ItemManagerSettings lootSettings;
+
+	private static volatile Map<Identifier, Double> lootChances = Map.of();
+
+	/** The chance of every item whose chance is not 1. */
+	static Map<Identifier, Double> lootChances() {
+		return lootChances;
+	}
 
 	/** Null when no loot rates change, even if other rules are active. */
 	static ItemManagerSettings lootSettings() {
@@ -94,9 +103,10 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		List<String> lines = new ArrayList<>();
 		if (current == null) return lines;
 		long rates = current.rules().values().stream().filter(rule -> rule.rate() != 1.0).count();
+		long chances = current.rules().values().stream().filter(rule -> rule.chance() != 1.0).count();
 		long limits = current.rules().values().stream().filter(rule -> rule.limit().isPresent()).count();
 		long blocked = current.rules().values().stream().filter(rule -> !rule.enchant()).count();
-		lines.add("item rules: " + current.rules().size() + " (rates " + rates + ", limits " + limits + ", enchanting blocked " + blocked + ")");
+		lines.add("item rules: " + current.rules().size() + " (rates " + rates + ", chances " + chances + ", limits " + limits + ", enchanting blocked " + blocked + ")");
 		lines.add("count bundle contents: " + current.countBundles() + ", count shulker contents: " + current.countShulkers());
 		List<Identifier> unknown = unknownItems(current);
 		if (!unknown.isEmpty()) lines.add("rules for unregistered items: " + unknown);
@@ -115,6 +125,8 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		active = settings;
 		limited = settings.hasLimits();
 		lootSettings = settings.rules().values().stream().anyMatch(rule -> rule.rate() != 1.0) ? settings : null;
+		lootChances = settings.rules().entrySet().stream().filter(entry -> entry.getValue().chance() != 1.0)
+				.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().chance()));
 		MinecraftServer running = server;
 		if (running != null) EnchantRules.refreshOpenMenus(running);
 	}

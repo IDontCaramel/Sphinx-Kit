@@ -9,12 +9,15 @@
 		"AnvilMenuMixin",
 		"BeehiveBlockMixin",
 		"BlockInteractLootMixin",
+		"BlockLootChanceMixin",
 		"BlockStateDropsMixin",
+		"BrushableBlockEntityMixin",
 		"ChiseledBookShelfBlockMixin",
 		"CompassItemMixin",
 		"EmptyMapItemMixin",
 		"EnchantmentMenuMixin",
 		"EntityInteractLootMixin",
+		"ExplorationMapFunctionMixin",
 		"FishingHookMixin",
 		"FlowerPotBlockMixin",
 		"ItemEntityMixin",
@@ -24,11 +27,14 @@
 		"LivingEntityUseMixin",
 		"LootCommandMixin",
 		"LootTableFillMixin",
+		"PiglinAiMixin",
 		"PlayerInteractMixin",
 		"ServerGamePacketListenerMixin",
 		"ServerPlayerGameModeMixin",
 		"ServerPlayerMixin",
-		"ThrownTridentMixin"
+		"ThrownTridentMixin",
+		"TrialSpawnerMixin",
+		"VaultMixin"
 	],
 	"injectors": {
 		"defaultRequire": 1

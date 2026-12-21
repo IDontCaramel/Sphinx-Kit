@@ -5,7 +5,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **Locksmith** adds chest shops and shop regions.
 - **Sentinel** links Discord accounts, manages whitelisting and handles timed bans.
 - **are-you-dense (ayd)** changes ore generation in new chunks.
-- **Item Manager** sets loot rates, inventory limits and enchanting rules.
+- **Item Manager** sets loot rates and chances, inventory limits and enchanting rules.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
 - **Towns** lets players create towns and manage their members.
 - **Lockout** controls which dimensions players can enter through portals.
@@ -65,6 +65,7 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/ayd set minecraft:diamond_ore 2` | Double diamond ore generation after a restart, in new chunks only |
 | `/ayd reset all` | Restore vanilla ore generation after a restart |
 | `/im rates minecraft:diamond 2` | Double newly generated diamond loot |
+| `/im chance minecraft:heavy_core 10` | Give loot 10 tries at yielding a heavy core |
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
@@ -84,7 +85,12 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 
 Place a prepared shop chest and open it to stock items and collect payment. Other players open a buying screen.
 
-Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
+Loot rates and chances cover block drops, mobs, fishing, chests and other containers, vaults, trial spawner rewards, suspicious sand and gravel, piglin bartering, and shearing, harvesting and villager gifts. They leave `/loot`, advancement rewards and equipment that mobs wear unchanged.
+
+- **Rate** multiplies how many of an item drop when loot includes it. It does not make the item appear more often.
+- **Chance** is how many tries loot gets at including the item. An ominous vault has a 7.5% chance of a heavy core, so chance 2 raises it to about 14%, 10 to 54% and 100 to nearly every vault. A chance below 1 makes an item rarer, and 0 removes it. Treasure maps to structures cannot be made more likely.
+
+Both go from 0 to 100, and 1 is vanilla. Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
 
 ## Soulbooks
 

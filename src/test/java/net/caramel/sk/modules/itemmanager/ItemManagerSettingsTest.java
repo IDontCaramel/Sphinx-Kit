@@ -10,6 +10,7 @@ import java.util.OptionalInt;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ItemManagerSettingsTest {
@@ -38,8 +39,8 @@ class ItemManagerSettingsTest {
 		ItemManagerSettings parsed = parse(EXAMPLE);
 		assertTrue(parsed.countBundles());
 		assertFalse(parsed.countShulkers());
-		assertEquals(new ItemRule(2.0, OptionalInt.of(16), true), parsed.rule(DIAMOND));
-		assertEquals(new ItemRule(1.0, OptionalInt.empty(), false), parsed.rule(SWORD));
+		assertEquals(new ItemRule(2.0, 1.0, OptionalInt.of(16), true), parsed.rule(DIAMOND));
+		assertEquals(new ItemRule(1.0, 1.0, OptionalInt.empty(), false), parsed.rule(SWORD));
 		assertEquals(ItemManagerSettings.DEFAULT, parse("[locksmith]\n"));
 	}
 
@@ -72,13 +73,21 @@ class ItemManagerSettingsTest {
 	@Test
 	void editsWriteOnlyTheRuleAndRemoveItWhenBackAtDefault() throws Exception {
 		var section = TestModules.section("item-manager", EXAMPLE);
-		String limited = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(2.0, OptionalInt.of(4), true)));
+		String limited = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(2.0, 1.0, OptionalInt.of(4), true)));
 		assertEquals(EXAMPLE.replace("limit = 16", "limit = 4"), limited);
 		String reset = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), SWORD, ItemRule.DEFAULT));
 		assertEquals(EXAMPLE.substring(0, EXAMPLE.indexOf("\n[item-manager.items.\"minecraft:diamond_sword\"]")), reset);
 		String added = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), Identifier.parse("minecraft:elytra"),
-				new ItemRule(1.0, OptionalInt.of(1), true)));
+				new ItemRule(1.0, 1.0, OptionalInt.of(1), true)));
 		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:elytra\"]\nlimit = 1\n", added);
+	}
+
+	@Test
+	void chanceIsSavedAndRead() throws Exception {
+		var section = TestModules.section("item-manager", EXAMPLE);
+		String text = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), Identifier.parse("minecraft:heavy_core"), ItemRule.DEFAULT.withChance(10)));
+		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:heavy_core\"]\nchance = 10.0\n", text);
+		assertEquals(10.0, parse(text).rule(Identifier.parse("minecraft:heavy_core")).chance());
 	}
 
 	@Test
@@ -86,7 +95,7 @@ class ItemManagerSettingsTest {
 		String text = "[item-manager.items.diamond]\nrate = 2\n";
 		var section = TestModules.section("item-manager", text);
 		assertEquals("[item-manager.items.diamond]\nrate = 3.0\n",
-				TomlText.apply(text, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(3.0, OptionalInt.empty(), true))));
+				TomlText.apply(text, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(3.0, 1.0, OptionalInt.empty(), true))));
 	}
 
 	@Test
@@ -94,6 +103,9 @@ class ItemManagerSettingsTest {
 		assertEquals(0.5, RuleValues.rate("0.5"));
 		assertEquals(0.0, RuleValues.rate("0"));
 		assertEquals(100.0, RuleValues.rate("100"));
+		assertEquals(2.5, RuleValues.chance("2.5"));
+		assertEquals("chance 101 exceeds the maximum of 100",
+				assertThrows(IllegalArgumentException.class, () -> RuleValues.chance("101")).getMessage());
 		assertEquals(Integer.MAX_VALUE, RuleValues.limit("2147483647"));
 		assertTrue(RuleValues.enchant("true"));
 		assertFalse(RuleValues.enchant("false"));
