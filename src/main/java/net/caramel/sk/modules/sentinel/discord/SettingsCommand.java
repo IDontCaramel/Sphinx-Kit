@@ -29,7 +29,7 @@ import java.util.stream.Collectors;
 
 /**
  * The Discord command {@code /sentinel}, which lets staff pick the whitelist and ban channels and roles
- * without editing the config file.
+ * without editing the config file, and link players who were whitelisted before the bot was installed.
  *
  * <p>Access is checked twice. Discord only shows the command to members with Manage Server
  * (server admins can change that under Server Settings &gt; Integrations), and the bot checks again
@@ -64,7 +64,13 @@ public final class SettingsCommand extends ListenerAdapter {
 						new SubcommandData("role", "Set a role the bot gives or takes away")
 								.addOptions(roleSetting, new OptionData(OptionType.ROLE, "role",
 										"The role to use. Leave empty to turn this off.")),
-						new SubcommandData("settings", "Show the current channels and roles")
+						new SubcommandData("settings", "Show the current channels and roles"),
+						new SubcommandData("link-existing", "Link players whitelisted before the bot, using old messages")
+								.addOptions(new OptionData(OptionType.CHANNEL, "channel",
+												"The channel where players posted their Minecraft name", true)
+												.setChannelTypes(ChannelType.TEXT, ChannelType.NEWS),
+										new OptionData(OptionType.BOOLEAN, "preview",
+												"Show what would be linked without saving it"))
 				)).queue(
 				ok -> SentinelModule.LOGGER.info("Registered the /sentinel command in {}", guild.getName()),
 				e -> SentinelModule.LOGGER.error("Could not register the /sentinel command. "
@@ -92,6 +98,7 @@ public final class SettingsCommand extends ListenerAdapter {
 			case "channel" -> setChannel(event, member);
 			case "role" -> setRole(event, member);
 			case "settings" -> reply(event, describe(config));
+			case "link-existing" -> linkExisting(event);
 			case null, default -> reply(event, "Unknown subcommand.");
 		}
 	}
@@ -120,16 +127,32 @@ public final class SettingsCommand extends ListenerAdapter {
 				? EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND, Permission.MESSAGE_HISTORY,
 				Permission.MESSAGE_ADD_REACTION)
 				: EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_SEND);
+		if (!hasPermissions(event, channel, needed)) return;
+		save(event, member, setting, channel.getId(), "set to " + channel.getAsMention());
+	}
+
+	/** Whether the bot has the permissions in the channel. Replies with the missing ones when it does not. */
+	private static boolean hasPermissions(SlashCommandInteractionEvent event, GuildChannel channel, Set<Permission> needed) {
 		Member self = event.getGuild().getSelfMember();
 		Set<Permission> missing = needed.stream()
 				.filter(p -> !self.hasPermission(channel, p))
 				.collect(Collectors.toCollection(() -> EnumSet.noneOf(Permission.class)));
-		if (!missing.isEmpty()) {
-			reply(event, "I'm missing these permissions in " + channel.getAsMention() + ": "
-					+ missing.stream().map(Permission::getName).collect(Collectors.joining(", ")) + ".");
+		if (missing.isEmpty()) return true;
+		reply(event, "I'm missing these permissions in " + channel.getAsMention() + ": "
+				+ missing.stream().map(Permission::getName).collect(Collectors.joining(", ")) + ".");
+		return false;
+	}
+
+	private static void linkExisting(SlashCommandInteractionEvent event) {
+		if (!(event.getOption("channel", OptionMapping::getAsChannel) instanceof GuildMessageChannel channel)) {
+			reply(event, "Pick a text channel.");
 			return;
 		}
-		save(event, member, setting, channel.getId(), "set to " + channel.getAsMention());
+		if (!hasPermissions(event, channel, EnumSet.of(Permission.VIEW_CHANNEL, Permission.MESSAGE_HISTORY))) return;
+		boolean preview = event.getOption("preview", false, OptionMapping::getAsBoolean);
+		event.deferReply(true).queue(
+				hook -> SentinelModule.EXECUTOR.execute(() -> LinkExistingCommand.run(hook, channel, preview)),
+				e -> SentinelModule.LOGGER.warn("Could not answer /sentinel", e));
 	}
 
 	private static void setRole(SlashCommandInteractionEvent event, Member member) {

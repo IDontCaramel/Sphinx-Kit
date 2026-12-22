@@ -50,6 +50,8 @@ Each module has an `enabled` setting under its own table: `[locksmith]`, `[senti
 
 For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply the token through the `SENTINEL_TOKEN` environment variable. Use `/sentinel reload` after changing the settings. In Discord, `/sentinel channel`, `/sentinel role` and `/sentinel settings` configure channels and roles.
 
+To link players who were whitelisted before the bot was installed, run `/sentinel link-existing` in Discord and pick the channel where they posted their Minecraft names. It searches the whole channel for each whitelisted name, ignoring case, and links the player to the Discord user who posted it. Set `preview` to `True` to see the result without saving it. Names it can't match to one user are listed and left unlinked. It does not change roles.
+
 Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both count the owner. A new town is disbanded if it does not reach `min_players` within 1 hour. The hour keeps running while the server is off. A settings file from an earlier version has no `[towns]` table. The defaults apply until you add one.
 
 ## Commands
