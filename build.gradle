@@ -102,9 +102,11 @@ shadowJar {
 	from('licenses') {
 		into 'META-INF/licenses'
 	}
-	from('LICENSE') {
-		into 'META-INF/licenses'
-		rename { 'LICENSE-sphinx-kit' }
+	['sphinx-kit', 'are-you-dense', 'sentinel'].each { projectName ->
+		from('LICENSE') {
+			into 'META-INF/licenses'
+			rename { "LICENSE-${projectName}" }
+		}
 	}
 }
 
