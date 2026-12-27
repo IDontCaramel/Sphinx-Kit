@@ -67,7 +67,9 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/ayd set minecraft:diamond_ore 2` | Double diamond ore generation after a restart, in new chunks only |
 | `/ayd reset all` | Restore vanilla ore generation after a restart |
 | `/im rates minecraft:diamond 2` | Double newly generated diamond loot |
-| `/im chance minecraft:heavy_core 10` | Give loot 10 tries at yielding a heavy core |
+| `/im chance minecraft:heavy_core` | Show the current rule and original odds by loot table |
+| `/im chance minecraft:heavy_core 25` | Set a 25% chance of a heavy core per eligible reward |
+| `/im chance minecraft:heavy_core reset` | Restore the original odds for each source |
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
@@ -94,9 +96,13 @@ Place a prepared shop chest and open it to stock items and collect payment. Othe
 Loot rates and chances cover block drops, mobs, fishing, chests and other containers, vaults, trial spawner rewards, suspicious sand and gravel, piglin bartering, and shearing, harvesting and villager gifts. They leave `/loot`, advancement rewards and equipment that mobs wear unchanged.
 
 - **Rate** multiplies how many of an item drop when loot includes it. It does not make the item appear more often.
-- **Chance** is how many tries loot gets at including the item. An ominous vault has a 7.5% chance of a heavy core, so chance 2 raises it to about 14%, 10 to 54% and 100 to nearly every vault. A chance below 1 makes an item rarer, and 0 removes it. Treasure maps to structures cannot be made more likely.
+- **Chance** sets the percentage of eligible rolls that should include the item, before quantity scaling. An ominous vault normally has a 7.5% chance of a heavy core. Set `25` for one in four, `1` for 1%, or `0` to remove it. Use `reset` to restore each source's original odds.
 
-Both go from 0 to 100, and 1 is vanilla. Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
+Both commands accept numbers from 0 to 100, including decimals. A rate of 1 gives the original quantity. Chance rules apply across all eligible sources. The lookup shows zero-luck odds for supported weighted tables and marks contextual odds as variable. For complex conditions, the game has up to 99 extra rolls to find an eligible result, so rare conditional drops can fall short of the target. Structure maps cannot be boosted. Container space and single-item sources can also limit rewards.
+
+New overrides use `chance_percent` in the settings file. Existing `chance` multipliers keep their old behavior until you set a percentage or reset that item.
+
+Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
 
 `/im protect` takes one of these categories. Everything else still drops, and so do protected items inside bundles or shulker boxes. Items with Curse of Vanishing are still destroyed.
 

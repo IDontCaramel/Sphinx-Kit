@@ -87,8 +87,29 @@ class ItemManagerSettingsTest {
 	void chanceIsSavedAndRead() throws Exception {
 		var section = TestModules.section("item-manager", EXAMPLE);
 		String text = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), Identifier.parse("minecraft:heavy_core"), ItemRule.DEFAULT.withChance(10)));
-		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:heavy_core\"]\nchance = 10.0\n", text);
-		assertEquals(10.0, parse(text).rule(Identifier.parse("minecraft:heavy_core")).chance());
+		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:heavy_core\"]\nchance_percent = 10.0\n", text);
+		assertEquals(10.0, parse(text).rule(Identifier.parse("minecraft:heavy_core")).chancePercent().orElseThrow());
+	}
+
+	@Test
+	void onePercentAndResetPreserveOtherSettingsAndReplaceLegacyMultipliers() throws Exception {
+		String old = "[item-manager.items.diamond]\nrate = 2.0\nchance = 10.0\n";
+		var section = TestModules.section("item-manager", old);
+		ItemRule legacy = parse(old).rule(DIAMOND);
+		assertEquals(10, legacy.legacyChance());
+		String changed = TomlText.apply(old, ItemManagerSettings.edits(section.raw(), DIAMOND, legacy.withChance(1)));
+		assertEquals(1, parse(changed).rule(DIAMOND).chancePercent().orElseThrow());
+		assertFalse(changed.contains("chance ="));
+		var current = TestModules.section("item-manager", changed);
+		String reset = TomlText.apply(changed, ItemManagerSettings.edits(current.raw(), DIAMOND, parse(changed).rule(DIAMOND).resetChance()));
+		assertEquals(ItemRule.DEFAULT.withRate(2), parse(reset).rule(DIAMOND));
+	}
+
+	@Test
+	void invalidPercentagesAndAmbiguousLegacySettingsAreRejected() {
+		for (String value : List.of("-1", "101", "\"50\"", "50\nchance = 2")) {
+			assertEquals(1, TestModules.problems("item-manager", "[item-manager.items.diamond]\nchance_percent = " + value + "\n").size());
+		}
 	}
 
 	@Test

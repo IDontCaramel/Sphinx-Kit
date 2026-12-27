@@ -33,10 +33,10 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	private static volatile boolean limited;
 	private static volatile ItemManagerSettings lootSettings;
 
-	private static volatile Map<Identifier, Double> lootChances = Map.of();
+	private static volatile Map<Identifier, ItemRule> lootChances = Map.of();
 
-	/** The chance of every item whose chance is not 1. */
-	static Map<Identifier, Double> lootChances() {
+	/** Only items with a percentage or a legacy multiplier. */
+	static Map<Identifier, ItemRule> lootChances() {
 		return lootChances;
 	}
 
@@ -106,7 +106,7 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		List<String> lines = new ArrayList<>();
 		if (current == null) return lines;
 		long rates = current.rules().values().stream().filter(rule -> rule.rate() != 1.0).count();
-		long chances = current.rules().values().stream().filter(rule -> rule.chance() != 1.0).count();
+		long chances = current.rules().values().stream().filter(ItemRule::hasChance).count();
 		long limits = current.rules().values().stream().filter(rule -> rule.limit().isPresent()).count();
 		long blocked = current.rules().values().stream().filter(rule -> !rule.enchant()).count();
 		lines.add("item rules: " + current.rules().size() + " (rates " + rates + ", chances " + chances + ", limits " + limits + ", enchanting blocked " + blocked + ")");
@@ -136,8 +136,8 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		active = settings;
 		limited = settings.hasLimits();
 		lootSettings = settings.rules().values().stream().anyMatch(rule -> rule.rate() != 1.0) ? settings : null;
-		lootChances = settings.rules().entrySet().stream().filter(entry -> entry.getValue().chance() != 1.0)
-				.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().chance()));
+		lootChances = settings.rules().entrySet().stream().filter(entry -> entry.getValue().hasChance())
+				.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
 		MinecraftServer running = server;
 		if (running != null) EnchantRules.refreshOpenMenus(running);
 	}

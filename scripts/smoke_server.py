@@ -1315,12 +1315,12 @@ def phase_item_manager():
         server.cmd(f"im rates diamond {rate}", r"minecraft:diamond: rate")
         server.testkit(phase, "im-sources", timeout=300)
     server.cmd("im rates diamond 1", r"minecraft:diamond: rate 1\.0")
-    for chance in ("0", "1", "100"):
+    server.cmd("im chance heavy_core", r"reward_ominous — 7\.5%")
+    for chance in ("0", "50", "100", "reset"):
         server.cmd(f"im chance diamond {chance}", r"minecraft:diamond: chance")
         server.cmd(f"im chance heavy_core {chance}", r"minecraft:heavy_core: chance")
+        server.cmd(f"im chance crossbow {chance}", r"minecraft:crossbow: chance")
         server.testkit(phase, "im-chances", timeout=300)
-    server.cmd("im chance diamond 1", r"minecraft:diamond: chance 1\.0")
-    server.cmd("im chance heavy_core 1", r"minecraft:heavy_core: chance 1\.0")
 
     # IM-3. Caps on diamonds, planks, logs and water buckets, at plank and diamond rates 0 and 2.
     for item, cap in (("diamond", 16), ("oak_planks", 16), ("oak_log", 16), ("water_bucket", 0)):

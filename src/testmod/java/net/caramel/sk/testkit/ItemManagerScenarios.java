@@ -394,7 +394,7 @@ final class ItemManagerScenarios {
 
 	/** Each roll of the test table has a 5% chance of a diamond, and each ominous vault a 7.5% chance of a heavy core. */
 	private static void chances(ServerLevel level, BlockPos base, Checks checks) {
-		double chance = ItemManagerModule.settings().rule(Identifier.parse("minecraft:diamond")).chance();
+		double chance = ItemManagerModule.settings().rule(Identifier.parse("minecraft:diamond")).chancePercent().orElse(-1);
 		TestPlayer looter = player(level, "Looter", base.offset(0, 0, 20));
 		BlockPos chestPos = base.offset(0, 0, 24);
 		int rolls = 200;
@@ -402,6 +402,7 @@ final class ItemManagerScenarios {
 		int chests = 0;
 		int brushed = 0;
 		int cores = 0;
+		int crossbows = 0;
 		boolean single = true;
 		for (int i = 0; i < rolls; i++) {
 			List<ItemStack> loot = vaultLoot(level, base, looter, "sktest:rare_diamond");
@@ -411,11 +412,21 @@ final class ItemManagerScenarios {
 			chest.setLootTable(lootKey("sktest:rare_diamond"), i + 1L);
 			chest.unpackLootTable(looter);
 			chests += chest.countItem(Items.DIAMOND);
+			ChestBlockEntity outpost = chest(level, chestPos);
+			outpost.setLootTable(lootKey("minecraft:chests/pillager_outpost"), i + 1L);
+			outpost.unpackLootTable(looter);
+			crossbows += outpost.countItem(Items.CROSSBOW);
 			brushed += count(brush(level, base.offset(14, 0, 20), looter, "sktest:rare_diamond"), Items.DIAMOND);
 			cores += count(vaultLoot(level, base, looter, "minecraft:chests/trial_chambers/reward_ominous"), Items.HEAVY_CORE);
 		}
 		int[] seen = {vaults, chests, brushed, cores};
-		boolean ok = Arrays.stream(seen).allMatch(found -> chance == 0 ? found == 0 : chance == 1 ? found > 0 && found < 50 : found >= 190);
+		boolean ok = Arrays.stream(seen).allMatch(found -> {
+			if (chance < 0) return found > 0 && found < 50;
+			if (chance == 50) return found >= 65 && found <= 135;
+			return found == (chance == 0 ? 0 : rolls);
+		});
+		boolean outpostOk = chance < 0 || chance == 50 ? crossbows >= 65 && crossbows <= 135 : crossbows == (chance == 0 ? 0 : rolls);
+		checks.check("outpost chest crossbow chance " + chance, outpostOk, crossbows + " of " + rolls);
 		checks.check("chance " + chance + " applies to vaults, chests, brushing and heavy cores", ok, Arrays.toString(seen) + " of " + rolls);
 		checks.check("extra tries replace the roll instead of adding to it", single, "a vault gave several stacks");
 
