@@ -1,5 +1,7 @@
 # Sphinx Kit
 
+(written by claude with hate from caramel)
+
 A server-side Fabric mod for Minecraft 26.4.
 
 - **Locksmith** adds chest shops and shop regions.
