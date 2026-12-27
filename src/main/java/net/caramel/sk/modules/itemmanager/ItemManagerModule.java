@@ -5,7 +5,6 @@ import net.caramel.sk.core.ItemAllowance;
 import net.caramel.sk.core.SettingsFormat;
 import net.caramel.sk.core.SkModule;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
-import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -21,7 +20,7 @@ import java.util.Map;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
-/** Per-item loot rates and chances, survival inventory limits and enchanting rules, and item categories kept on death. */
+/** Per-item loot rates and chances, survival inventory limits and enchanting rules, and item categories reserved for their owner on death. */
 public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	public static final Logger LOGGER = LoggerFactory.getLogger("sphinx-kit/item-manager");
 
@@ -34,10 +33,10 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	private static volatile boolean limited;
 	private static volatile ItemManagerSettings lootSettings;
 
-	private static volatile Map<Identifier, Double> lootChances = Map.of();
+	private static volatile Map<Identifier, ItemRule> lootChances = Map.of();
 
-	/** The chance of every item whose chance is not 1. */
-	static Map<Identifier, Double> lootChances() {
+	/** Only items with a percentage or a legacy multiplier. */
+	static Map<Identifier, ItemRule> lootChances() {
 		return lootChances;
 	}
 
@@ -84,7 +83,6 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 			if (!enchantments.isEmpty()) LOGGER.warn("Item Manager has limits for unregistered enchantments, which apply to nothing: {}", enchantments);
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
-		ServerPlayerEvents.COPY_FROM.register(DeathProtection::restore);
 		ItemAllowance.install(ItemLimits::allowedUnits);
 	}
 
@@ -111,15 +109,15 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		List<String> lines = new ArrayList<>();
 		if (current == null) return lines;
 		long rates = current.rules().values().stream().filter(rule -> rule.rate() != 1.0).count();
-		long chances = current.rules().values().stream().filter(rule -> rule.chance() != 1.0).count();
+		long chances = current.rules().values().stream().filter(ItemRule::hasChance).count();
 		long limits = current.rules().values().stream().filter(rule -> rule.limit().isPresent()).count();
 		long blocked = current.rules().values().stream().filter(rule -> !rule.enchant()).count();
 		long capped = current.rules().values().stream().mapToLong(rule -> rule.maxLevels().size()).sum();
 		lines.add("item rules: " + current.rules().size() + " (rates " + rates + ", chances " + chances + ", limits " + limits + ", enchanting blocked " + blocked + ", enchantment limits " + capped + ")");
 		lines.add("count bundle contents: " + current.countBundles() + ", count shulker contents: " + current.countShulkers());
-		String kept = Arrays.stream(ItemCategory.values()).filter(current.protectedCategories()::contains)
+		String reserved = Arrays.stream(ItemCategory.values()).filter(current.protectedCategories()::contains)
 				.map(ItemCategory::id).collect(Collectors.joining(", "));
-		lines.add("kept on death: " + (kept.isEmpty() ? "none" : kept));
+		lines.add("death drops reserved for their owner: " + (reserved.isEmpty() ? "none" : reserved));
 		List<Identifier> unknown = unknownItems(current);
 		if (!unknown.isEmpty()) lines.add("rules for unregistered items: " + unknown);
 		List<Identifier> enchantments = unknownEnchantments(current);
@@ -140,7 +138,7 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		return ConfigStore.current().edit("item-manager", ItemManagerSettings::resetEdits);
 	}
 
-	/** Saves whether players keep {@code category} on death. Runs on the server thread and returns like {@link #edit}. */
+	/** Saves whether death drops in {@code category} are reserved for their owner. Runs on the server thread and returns like {@link #edit}. */
 	static String protect(ItemCategory category, boolean enabled) {
 		return ConfigStore.current().edit("item-manager", section -> List.of(ItemManagerSettings.protectEdit(category, enabled)));
 	}
@@ -149,8 +147,8 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		active = settings;
 		limited = settings.hasLimits();
 		lootSettings = settings.rules().values().stream().anyMatch(rule -> rule.rate() != 1.0) ? settings : null;
-		lootChances = settings.rules().entrySet().stream().filter(entry -> entry.getValue().chance() != 1.0)
-				.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().chance()));
+		lootChances = settings.rules().entrySet().stream().filter(entry -> entry.getValue().hasChance())
+				.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
 		MinecraftServer running = server;
 		if (running != null) EnchantRules.refreshOpenMenus(running);
 	}

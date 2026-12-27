@@ -14,6 +14,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
@@ -21,7 +22,7 @@ import java.util.function.UnaryOperator;
 import java.util.stream.Stream;
 
 /**
- * Item Manager's settings: storage counting switches, the categories players keep on death, and the rules that
+ * Item Manager's settings: storage counting switches, the categories reserved for their owner on death, and the rules that
  * differ from the default, keyed by item ID in sorted order. Immutable, so one snapshot can be shared by every thread.
  */
 public record ItemManagerSettings(boolean countBundles, boolean countShulkers, Set<ItemCategory> protectedCategories,
@@ -44,7 +45,8 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 				settings.rules().forEach((id, rule) -> {
 					var written = table.table("items").table(id.toString());
 					if (rule.rate() != 1.0) written.put("rate", rule.rate());
-					if (rule.chance() != 1.0) written.put("chance", rule.chance());
+					if (rule.legacyChance() != 1.0) written.put("chance", rule.legacyChance());
+					rule.chancePercent().ifPresent(percent -> written.put("chance_percent", percent));
 					rule.limit().ifPresent(limit -> written.put("limit", limit));
 					if (!rule.enchant()) written.put("enchant", false);
 					rule.maxLevels().forEach((enchantment, max) -> written.table("enchantments").put(enchantment.toString(), max));
@@ -100,13 +102,16 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 	}
 
 	private static ItemRule rule(SettingsTable table) throws SettingsException {
-		table.allowOnly(Set.of("rate", "chance", "limit", "enchant", "enchantments"));
-		double rate = multiplier(table, "rate", RuleValues.MAX_RATE);
-		double chance = multiplier(table, "chance", RuleValues.MAX_CHANCE);
+		table.allowOnly(Set.of("rate", "chance", "chance_percent", "limit", "enchant", "enchantments"));
+		double rate = number(table, "rate", RuleValues.MAX_RATE);
+		double chance = number(table, "chance", RuleValues.MAX_CHANCE);
 		OptionalInt limit = table.has("limit")
 				? OptionalInt.of(table.integer("limit", 0, 0, Integer.MAX_VALUE, "must be a whole number of at least 0"))
 				: OptionalInt.empty();
-		return new ItemRule(rate, chance, limit, table.bool("enchant", true), maxLevels(table.table("enchantments")));
+		ItemRule rule = new ItemRule(rate, chance, limit, table.bool("enchant", true), maxLevels(table.table("enchantments")), OptionalDouble.empty());
+		if (!table.has("chance_percent")) return rule;
+		if (table.has("chance")) throw table.problem("chance_percent", "cannot be combined with legacy chance");
+		return rule.withChance(number(table, "chance_percent", RuleValues.MAX_CHANCE));
 	}
 
 	private static Map<Identifier, Integer> maxLevels(SettingsTable table) throws SettingsException {
@@ -121,7 +126,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 		return levels;
 	}
 
-	private static double multiplier(SettingsTable table, String key, double max) throws SettingsException {
+	private static double number(SettingsTable table, String key, double max) throws SettingsException {
 		JsonNode raw = table.raw().path(key);
 		if (raw.isMissingNode()) return 1.0;
 		if (!raw.isNumber() || !Double.isFinite(raw.doubleValue()) || raw.doubleValue() < 0 || raw.doubleValue() > max) {
@@ -143,7 +148,9 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 		List<String> table = List.of("item-manager", "items", key);
 		List<TomlEdit> edits = new ArrayList<>();
 		edits.add(next.rate() == 1.0 ? new TomlEdit.Remove(table, "rate") : new TomlEdit.Put(table, "rate", next.rate()));
-		edits.add(next.chance() == 1.0 ? new TomlEdit.Remove(table, "chance") : new TomlEdit.Put(table, "chance", next.chance()));
+		edits.add(next.legacyChance() == 1.0 ? new TomlEdit.Remove(table, "chance") : new TomlEdit.Put(table, "chance", next.legacyChance()));
+		edits.add(next.chancePercent().isPresent() ? new TomlEdit.Put(table, "chance_percent", next.chancePercent().getAsDouble())
+				: new TomlEdit.Remove(table, "chance_percent"));
 		edits.add(next.limit().isPresent() ? new TomlEdit.Put(table, "limit", next.limit().getAsInt()) : new TomlEdit.Remove(table, "limit"));
 		edits.add(next.enchant() ? new TomlEdit.Remove(table, "enchant") : new TomlEdit.Put(table, "enchant", false));
 		edits.addAll(maxLevelEdits(section.path("items").path(key).path("enchantments"), table, next.maxLevels()));
@@ -200,7 +207,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 		return new ItemManagerSettings(countBundles, countShulkers, protectedCategories, next);
 	}
 
-	/** True when players keep {@code stack} on death. */
+	/** True when {@code stack} is reserved for its owner on death. */
 	public boolean isProtected(ItemStack stack) {
 		return protectedCategories.stream().anyMatch(category -> category.contains(stack));
 	}

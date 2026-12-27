@@ -5,7 +5,7 @@ public final class RuleValues {
 	/** The largest accepted rate. It bounds one generated stack of 64 at 6,400 items. */
 	public static final double MAX_RATE = 100.0;
 
-	/** The largest accepted chance. It bounds one roll at 99 extra tries. */
+	/** The largest accepted percentage or legacy multiplier. */
 	public static final double MAX_CHANCE = 100.0;
 
 	/** The highest enchantment level the game stores. */
@@ -15,14 +15,14 @@ public final class RuleValues {
 	}
 
 	public static double rate(String raw) {
-		return multiplier("rate", raw, MAX_RATE);
+		return number("rate", raw, MAX_RATE);
 	}
 
 	public static double chance(String raw) {
-		return multiplier("chance", raw, MAX_CHANCE);
+		return number("chance", raw, MAX_CHANCE);
 	}
 
-	private static double multiplier(String name, String raw, double max) {
+	private static double number(String name, String raw, double max) {
 		double value;
 		try {
 			value = Double.parseDouble(raw);

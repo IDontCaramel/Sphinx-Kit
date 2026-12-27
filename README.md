@@ -5,7 +5,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **Locksmith** adds chest shops and shop regions.
 - **Sentinel** links Discord accounts, manages whitelisting and handles timed bans.
 - **are-you-dense (ayd)** changes ore generation in new chunks.
-- **Item Manager** sets loot rates and chances, inventory limits and enchanting rules, and which items players keep on death.
+- **Item Manager** sets loot rates and chances, inventory limits and enchanting rules, and which death drops only their owner can pick up.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
 - **Towns** lets admins appoint town leaders, who manage their members. Anyone can view town history.
 - **Lockout** controls which dimensions players can enter through portals.
@@ -67,7 +67,9 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/ayd set minecraft:diamond_ore 2` | Double diamond ore generation after a restart, in new chunks only |
 | `/ayd reset all` | Restore vanilla ore generation after a restart |
 | `/im rates minecraft:diamond 2` | Double newly generated diamond loot |
-| `/im chance minecraft:heavy_core 10` | Give loot 10 tries at yielding a heavy core |
+| `/im chance minecraft:heavy_core` | Show the current rule and original odds by loot table |
+| `/im chance minecraft:heavy_core 25` | Set a 25% chance of a heavy core per eligible reward |
+| `/im chance minecraft:heavy_core reset` | Restore the original odds for each source |
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
@@ -75,9 +77,9 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im enchant minecraft:diamond_sword minecraft:sharpness reset` | Remove that enchantment limit |
 | `/im enchant minecraft:diamond_sword reset` | Remove every enchanting rule from diamond swords |
 | `/im reset minecraft:diamond` | Remove every rule for diamonds: rate, chance, limit and enchanting |
-| `/im reset all` | Remove the rules for all items. Items kept on death stay as set |
-| `/im protect armor` | Let players keep armor when they die |
-| `/im protect armor false` | Drop armor on death again |
+| `/im reset all` | Remove the rules for all items. Death drop protection stays as set |
+| `/im protect armor` | Let only the player who died pick up the armor they drop |
+| `/im protect armor false` | Let anyone pick up dropped armor again |
 | `/town create <name> <player>` | Create a town with the given player as leader. Requires `sphinx-kit.towns.admin` (operator level 2 by default) |
 | `/town stats` | List disbanded towns and their leaders, newest first |
 | `/town stats <name>` | Show the leader, current or final roster, and previous members for each town that used this name |
@@ -99,13 +101,17 @@ Place a prepared shop chest and open it to stock items and collect payment. Othe
 Loot rates and chances cover block drops, mobs, fishing, chests and other containers, vaults, trial spawner rewards, suspicious sand and gravel, piglin bartering, and shearing, harvesting and villager gifts. They leave `/loot`, advancement rewards and equipment that mobs wear unchanged.
 
 - **Rate** multiplies how many of an item drop when loot includes it. It does not make the item appear more often.
-- **Chance** is how many tries loot gets at including the item. An ominous vault has a 7.5% chance of a heavy core, so chance 2 raises it to about 14%, 10 to 54% and 100 to nearly every vault. A chance below 1 makes an item rarer, and 0 removes it. Treasure maps to structures cannot be made more likely.
+- **Chance** sets the percentage of eligible rolls that should include the item, before quantity scaling. An ominous vault normally has a 7.5% chance of a heavy core. Set `25` for one in four, `1` for 1%, or `0` to remove it. Use `reset` to restore each source's original odds.
 
-Both go from 0 to 100, and 1 is vanilla. Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
+Both commands accept numbers from 0 to 100, including decimals. A rate of 1 gives the original quantity. Chance rules apply across all eligible sources. The lookup shows zero-luck odds for supported weighted tables and marks contextual odds as variable. For complex conditions, the game has up to 99 extra rolls to find an eligible result, so rare conditional drops can fall short of the target. Structure maps cannot be boosted. Container space and single-item sources can also limit rewards.
+
+New overrides use `chance_percent` in the settings file. Existing `chance` multipliers keep their old behavior until you set a percentage or reset that item.
+
+Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
 
 Enchanting rules apply at enchanting tables and anvils. A table never rolls a blocked enchantment and lowers a limited one to its limit. An anvil shows no result when it would add or raise an enchantment past the limit. Enchanted gear from loot, trades and commands is not affected.
 
-`/im protect` takes one of these categories. Everything else still drops, and so do protected items inside bundles or shulker boxes. Items with Curse of Vanishing are still destroyed.
+`/im protect` takes one of these categories. When a player dies, protected items drop, but only that player can pick them up. Other players, mobs and hoppers cannot take them. They despawn after the usual 5 minutes, and fire, lava, explosions and the void still destroy them. Protected items inside bundles or shulker boxes are not reserved. Items with Curse of Vanishing are still destroyed.
 
 - `armor`: armor worn by players, elytra and shields
 - `tools`: pickaxes, axes, shovels, hoes, shears, brushes, fishing rods, and flint and steel

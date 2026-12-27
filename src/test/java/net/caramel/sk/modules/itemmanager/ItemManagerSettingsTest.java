@@ -41,8 +41,8 @@ class ItemManagerSettingsTest {
 		ItemManagerSettings parsed = parse(EXAMPLE);
 		assertTrue(parsed.countBundles());
 		assertFalse(parsed.countShulkers());
-		assertEquals(new ItemRule(2.0, 1.0, OptionalInt.of(16), true, Map.of()), parsed.rule(DIAMOND));
-		assertEquals(new ItemRule(1.0, 1.0, OptionalInt.empty(), false, Map.of()), parsed.rule(SWORD));
+		assertEquals(new ItemRule(2.0, 1.0, OptionalInt.of(16), true), parsed.rule(DIAMOND));
+		assertEquals(new ItemRule(1.0, 1.0, OptionalInt.empty(), false), parsed.rule(SWORD));
 		assertEquals(ItemManagerSettings.DEFAULT, parse("[locksmith]\n"));
 	}
 
@@ -75,12 +75,12 @@ class ItemManagerSettingsTest {
 	@Test
 	void editsWriteOnlyTheRuleAndRemoveItWhenBackAtDefault() throws Exception {
 		var section = TestModules.section("item-manager", EXAMPLE);
-		String limited = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(2.0, 1.0, OptionalInt.of(4), true, Map.of())));
+		String limited = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(2.0, 1.0, OptionalInt.of(4), true)));
 		assertEquals(EXAMPLE.replace("limit = 16", "limit = 4"), limited);
 		String reset = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), SWORD, ItemRule.DEFAULT));
 		assertEquals(EXAMPLE.substring(0, EXAMPLE.indexOf("\n[item-manager.items.\"minecraft:diamond_sword\"]")), reset);
 		String added = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), Identifier.parse("minecraft:elytra"),
-				new ItemRule(1.0, 1.0, OptionalInt.of(1), true, Map.of())));
+				new ItemRule(1.0, 1.0, OptionalInt.of(1), true)));
 		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:elytra\"]\nlimit = 1\n", added);
 	}
 
@@ -106,8 +106,18 @@ class ItemManagerSettingsTest {
 	}
 
 	@Test
+	void chanceAndEnchantmentLimitsKeepEachOther() {
+		Identifier sharpness = Identifier.parse("minecraft:sharpness");
+		ItemRule both = ItemRule.DEFAULT.withMaxLevel(sharpness, OptionalInt.of(3)).withChance(25).withRate(2).withLimit(OptionalInt.of(1));
+		assertEquals(3, both.maxLevel(sharpness));
+		assertEquals(3, both.resetChance().maxLevel(sharpness));
+		assertEquals(25, both.withoutEnchantRules().chancePercent().orElseThrow());
+		assertEquals(25, both.withMaxLevel(sharpness, OptionalInt.empty()).withEnchant(false).chancePercent().orElseThrow());
+	}
+
+	@Test
 	void resettingEveryRuleKeepsTheOtherSettings() throws Exception {
-		String text = EXAMPLE + "\n[item-manager.items.elytra.enchantments]\nmending = 0\n\n[item-manager.protect]\narmor = true\n";
+		String text = EXAMPLE + "\n[item-manager.items.elytra]\nchance_percent = 5.0\n\n[item-manager.items.elytra.enchantments]\nmending = 0\n\n[item-manager.protect]\narmor = true\n";
 		ItemManagerSettings reset = parse(TomlText.apply(text, ItemManagerSettings.resetEdits(TestModules.section("item-manager", text).raw())));
 		assertEquals(new ItemManagerSettings(true, false, Set.of(ItemCategory.ARMOR), Map.of()), reset);
 	}
@@ -142,8 +152,29 @@ class ItemManagerSettingsTest {
 	void chanceIsSavedAndRead() throws Exception {
 		var section = TestModules.section("item-manager", EXAMPLE);
 		String text = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), Identifier.parse("minecraft:heavy_core"), ItemRule.DEFAULT.withChance(10)));
-		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:heavy_core\"]\nchance = 10.0\n", text);
-		assertEquals(10.0, parse(text).rule(Identifier.parse("minecraft:heavy_core")).chance());
+		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:heavy_core\"]\nchance_percent = 10.0\n", text);
+		assertEquals(10.0, parse(text).rule(Identifier.parse("minecraft:heavy_core")).chancePercent().orElseThrow());
+	}
+
+	@Test
+	void onePercentAndResetPreserveOtherSettingsAndReplaceLegacyMultipliers() throws Exception {
+		String old = "[item-manager.items.diamond]\nrate = 2.0\nchance = 10.0\n";
+		var section = TestModules.section("item-manager", old);
+		ItemRule legacy = parse(old).rule(DIAMOND);
+		assertEquals(10, legacy.legacyChance());
+		String changed = TomlText.apply(old, ItemManagerSettings.edits(section.raw(), DIAMOND, legacy.withChance(1)));
+		assertEquals(1, parse(changed).rule(DIAMOND).chancePercent().orElseThrow());
+		assertFalse(changed.contains("chance ="));
+		var current = TestModules.section("item-manager", changed);
+		String reset = TomlText.apply(changed, ItemManagerSettings.edits(current.raw(), DIAMOND, parse(changed).rule(DIAMOND).resetChance()));
+		assertEquals(ItemRule.DEFAULT.withRate(2), parse(reset).rule(DIAMOND));
+	}
+
+	@Test
+	void invalidPercentagesAndAmbiguousLegacySettingsAreRejected() {
+		for (String value : List.of("-1", "101", "\"50\"", "50\nchance = 2")) {
+			assertEquals(1, TestModules.problems("item-manager", "[item-manager.items.diamond]\nchance_percent = " + value + "\n").size());
+		}
 	}
 
 	@Test
@@ -161,7 +192,7 @@ class ItemManagerSettingsTest {
 		String text = "[item-manager.items.diamond]\nrate = 2\n";
 		var section = TestModules.section("item-manager", text);
 		assertEquals("[item-manager.items.diamond]\nrate = 3.0\n",
-				TomlText.apply(text, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(3.0, 1.0, OptionalInt.empty(), true, Map.of()))));
+				TomlText.apply(text, ItemManagerSettings.edits(section.raw(), DIAMOND, new ItemRule(3.0, 1.0, OptionalInt.empty(), true))));
 	}
 
 	@Test
