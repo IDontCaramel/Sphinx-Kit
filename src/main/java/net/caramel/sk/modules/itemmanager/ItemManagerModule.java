@@ -8,6 +8,7 @@ import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.fabricmc.fabric.api.entity.event.v1.ServerPlayerEvents;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import org.slf4j.Logger;
@@ -79,6 +80,8 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 			server = started;
 			List<Identifier> unknown = unknownItems(active);
 			if (!unknown.isEmpty()) LOGGER.warn("Item Manager has rules for unregistered items, which apply to nothing: {}", unknown);
+			List<Identifier> enchantments = unknownEnchantments(active);
+			if (!enchantments.isEmpty()) LOGGER.warn("Item Manager has limits for unregistered enchantments, which apply to nothing: {}", enchantments);
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
 		ServerPlayerEvents.COPY_FROM.register(DeathProtection::restore);
@@ -97,7 +100,9 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	@Override
 	public String reloaded() {
 		List<Identifier> unknown = unknownItems(saved);
-		return unknown.isEmpty() ? "ok" : "ok, rules for unregistered items apply to nothing: " + unknown;
+		List<Identifier> enchantments = unknownEnchantments(saved);
+		return "ok" + (unknown.isEmpty() ? "" : ", rules for unregistered items apply to nothing: " + unknown)
+				+ (enchantments.isEmpty() ? "" : ", limits for unregistered enchantments apply to nothing: " + enchantments);
 	}
 
 	@Override
@@ -109,13 +114,16 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		long chances = current.rules().values().stream().filter(rule -> rule.chance() != 1.0).count();
 		long limits = current.rules().values().stream().filter(rule -> rule.limit().isPresent()).count();
 		long blocked = current.rules().values().stream().filter(rule -> !rule.enchant()).count();
-		lines.add("item rules: " + current.rules().size() + " (rates " + rates + ", chances " + chances + ", limits " + limits + ", enchanting blocked " + blocked + ")");
+		long capped = current.rules().values().stream().mapToLong(rule -> rule.maxLevels().size()).sum();
+		lines.add("item rules: " + current.rules().size() + " (rates " + rates + ", chances " + chances + ", limits " + limits + ", enchanting blocked " + blocked + ", enchantment limits " + capped + ")");
 		lines.add("count bundle contents: " + current.countBundles() + ", count shulker contents: " + current.countShulkers());
 		String kept = Arrays.stream(ItemCategory.values()).filter(current.protectedCategories()::contains)
 				.map(ItemCategory::id).collect(Collectors.joining(", "));
 		lines.add("kept on death: " + (kept.isEmpty() ? "none" : kept));
 		List<Identifier> unknown = unknownItems(current);
 		if (!unknown.isEmpty()) lines.add("rules for unregistered items: " + unknown);
+		List<Identifier> enchantments = unknownEnchantments(current);
+		if (!enchantments.isEmpty()) lines.add("limits for unregistered enchantments: " + enchantments);
 		return lines;
 	}
 
@@ -125,6 +133,11 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	 */
 	static String edit(Identifier id, UnaryOperator<ItemRule> change) {
 		return ConfigStore.current().edit("item-manager", section -> ItemManagerSettings.edits(section, id, change.apply(saved.rule(id))));
+	}
+
+	/** Removes every item rule. Runs on the server thread and returns like {@link #edit}. */
+	static String resetAll() {
+		return ConfigStore.current().edit("item-manager", ItemManagerSettings::resetEdits);
 	}
 
 	/** Saves whether players keep {@code category} on death. Runs on the server thread and returns like {@link #edit}. */
@@ -140,6 +153,15 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 				.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, entry -> entry.getValue().chance()));
 		MinecraftServer running = server;
 		if (running != null) EnchantRules.refreshOpenMenus(running);
+	}
+
+	/** Enchantments come from data packs, so none are known until the server has started. */
+	private static List<Identifier> unknownEnchantments(ItemManagerSettings settings) {
+		MinecraftServer running = server;
+		if (settings == null || running == null) return List.of();
+		var registry = running.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+		return settings.rules().values().stream().flatMap(rule -> rule.maxLevels().keySet().stream())
+				.distinct().filter(id -> !registry.containsKey(id)).toList();
 	}
 
 	private static List<Identifier> unknownItems(ItemManagerSettings settings) {

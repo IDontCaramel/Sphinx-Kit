@@ -19,7 +19,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /**
- * An anvil shows no result that adds or raises an enchantment on a blocked item, and refuses to hand one
+ * An anvil shows no result that adds or raises an enchantment past the target item's rule, and refuses to hand one
  * out if the rule changed after the preview, so no levels, materials or anvil durability are spent.
  */
 @Mixin(AnvilMenu.class)

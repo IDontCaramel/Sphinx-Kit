@@ -71,6 +71,11 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
+| `/im enchant minecraft:diamond_sword minecraft:sharpness 3` | Let players add Sharpness to diamond swords only up to level 3. Use 0 to block it |
+| `/im enchant minecraft:diamond_sword minecraft:sharpness reset` | Remove that enchantment limit |
+| `/im enchant minecraft:diamond_sword reset` | Remove every enchanting rule from diamond swords |
+| `/im reset minecraft:diamond` | Remove every rule for diamonds: rate, chance, limit and enchanting |
+| `/im reset all` | Remove the rules for all items. Items kept on death stay as set |
 | `/im protect armor` | Let players keep armor when they die |
 | `/im protect armor false` | Drop armor on death again |
 | `/town create <name> <player>` | Create a town with the given player as leader. Requires `sphinx-kit.towns.admin` (operator level 2 by default) |
@@ -97,6 +102,8 @@ Loot rates and chances cover block drops, mobs, fishing, chests and other contai
 - **Chance** is how many tries loot gets at including the item. An ominous vault has a 7.5% chance of a heavy core, so chance 2 raises it to about 14%, 10 to 54% and 100 to nearly every vault. A chance below 1 makes an item rarer, and 0 removes it. Treasure maps to structures cannot be made more likely.
 
 Both go from 0 to 100, and 1 is vanilla. Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
+
+Enchanting rules apply at enchanting tables and anvils. A table never rolls a blocked enchantment and lowers a limited one to its limit. An anvil shows no result when it would add or raise an enchantment past the limit. Enchanted gear from loot, trades and commands is not affected.
 
 `/im protect` takes one of these categories. Everything else still drops, and so do protected items inside bundles or shulker boxes. Items with Curse of Vanishing are still destroyed.
 

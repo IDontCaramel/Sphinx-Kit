@@ -1258,15 +1258,36 @@ def phase_item_manager():
                            ("im limit diamond 1.5", r'limit "1\.5" must be a whole number'),
                            ("im limit diamond 2147483648", r"limit 2147483648 exceeds the maximum"),
                            ("im limit diamond -3", r"limit -3 cannot be negative"),
-                           ("im enchant diamond yes", r'"yes" must be true or false'),
+                           ("im enchant diamond yes", r"Unknown or incomplete command"),
                            ("im rates notanitem 2", r"unknown item: minecraft:notanitem")):
+        server.cmd(command, error)
+    for command, error in (("im enchant diamond_sword sharpness 256", r"level 256 exceeds the maximum of 255"),
+                           ("im enchant diamond_sword sharpness x", r'level "x" must be a whole number'),
+                           ("im enchant diamond_sword sharpnes 1", r"unknown enchantment: minecraft:sharpnes"),
+                           ("im enchant diamond_sword sharpnes reset", r"unknown enchantment: minecraft:sharpnes"),
+                           ("im reset notanitem", r"unknown item: minecraft:notanitem")):
         server.cmd(command, error)
     record(phase, "invalid values are rejected with the offending value", True)
     server.testkit(phase, "im-perms")
+    before = server.settings_file.read_text()
+    server.cmd("im enchant elytra mending 0", r"minecraft:elytra: minecraft:mending blocked")
+    server.cmd("im enchant elytra minecraft:unbreaking 2", r"minecraft:elytra: minecraft:unbreaking limited to level 2")
+    expect(phase, "enchantment limits are saved", im_settings(server)["items"].get("minecraft:elytra") == {
+        "enchantments": {"minecraft:mending": 0, "minecraft:unbreaking": 2}}, server.settings_file.read_text())
+    server.cmd("im enchant elytra mending reset", r"minecraft:elytra: minecraft:mending no level limit")
+    server.cmd("im enchant elytra reset", r"minecraft:elytra: no enchanting rules")
+    server.cmd("im limit elytra 1", r"limit 1")
+    server.cmd("im reset elytra", r"minecraft:elytra: all rules reset")
+    expect(phase, "/im reset leaves other rules and the file as they were", server.settings_file.read_text() == before)
+    server.cmd("im enchant elytra mending 0", r"blocked")
+    server.cmd("im reset all", r"reset all item rules \(3\)")
+    expect(phase, "/im reset all removes every rule", not im_settings(server).get("items"))
+    server.cmd("im rates diamond 2", r"rate 2\.0")
+    server.cmd("im enchant diamond_sword false", r"enchanting blocked")
     settings = im_settings(server)
     expect(phase, "the file holds only the overrides", settings.get("items") == {
         "minecraft:diamond": {"rate": 2.0}, "minecraft:diamond_sword": {"enchant": False}}, str(settings))
-    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, chances 0, limits 0, enchanting blocked 1\)")
+    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, chances 0, limits 0, enchanting blocked 1, enchantment limits 0\)")
 
     saved = server.settings_file.read_text()
     server.set_table("item-manager", {"count_bundle_contents": True, "count_shulker_contents": True, "items": {"diamond": {"rate": -5}}})
@@ -1282,7 +1303,7 @@ def phase_item_manager():
     server.clean_shutdown(phase, "rules edited")
 
     server.start()
-    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, chances 0, limits 0, enchanting blocked 1\)")
+    server.cmd("sphinx-kit status", r"item rules: 2 \(rates 1, chances 0, limits 0, enchanting blocked 1, enchantment limits 0\)")
     record(phase, "rules survive a restart", True)
 
     # IM-1 performance: edits and reloads while a player works a chest.
