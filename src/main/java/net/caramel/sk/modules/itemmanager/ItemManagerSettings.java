@@ -43,7 +43,8 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 				settings.rules().forEach((id, rule) -> {
 					var written = table.table("items").table(id.toString());
 					if (rule.rate() != 1.0) written.put("rate", rule.rate());
-					if (rule.chance() != 1.0) written.put("chance", rule.chance());
+					if (rule.legacyChance() != 1.0) written.put("chance", rule.legacyChance());
+					rule.chancePercent().ifPresent(percent -> written.put("chance_percent", percent));
 					rule.limit().ifPresent(limit -> written.put("limit", limit));
 					if (!rule.enchant()) written.put("enchant", false);
 				});
@@ -98,16 +99,19 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 	}
 
 	private static ItemRule rule(SettingsTable table) throws SettingsException {
-		table.allowOnly(Set.of("rate", "chance", "limit", "enchant"));
-		double rate = multiplier(table, "rate", RuleValues.MAX_RATE);
-		double chance = multiplier(table, "chance", RuleValues.MAX_CHANCE);
+		table.allowOnly(Set.of("rate", "chance", "chance_percent", "limit", "enchant"));
+		double rate = number(table, "rate", RuleValues.MAX_RATE);
+		double chance = number(table, "chance", RuleValues.MAX_CHANCE);
 		OptionalInt limit = table.has("limit")
 				? OptionalInt.of(table.integer("limit", 0, 0, Integer.MAX_VALUE, "must be a whole number of at least 0"))
 				: OptionalInt.empty();
-		return new ItemRule(rate, chance, limit, table.bool("enchant", true));
+		ItemRule rule = new ItemRule(rate, chance, limit, table.bool("enchant", true));
+		if (!table.has("chance_percent")) return rule;
+		if (table.has("chance")) throw table.problem("chance_percent", "cannot be combined with legacy chance");
+		return rule.withChance(number(table, "chance_percent", RuleValues.MAX_CHANCE));
 	}
 
-	private static double multiplier(SettingsTable table, String key, double max) throws SettingsException {
+	private static double number(SettingsTable table, String key, double max) throws SettingsException {
 		JsonNode raw = table.raw().path(key);
 		if (raw.isMissingNode()) return 1.0;
 		if (!raw.isNumber() || !Double.isFinite(raw.doubleValue()) || raw.doubleValue() < 0 || raw.doubleValue() > max) {
@@ -129,7 +133,9 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 		List<String> table = List.of("item-manager", "items", key);
 		List<TomlEdit> edits = new ArrayList<>();
 		edits.add(next.rate() == 1.0 ? new TomlEdit.Remove(table, "rate") : new TomlEdit.Put(table, "rate", next.rate()));
-		edits.add(next.chance() == 1.0 ? new TomlEdit.Remove(table, "chance") : new TomlEdit.Put(table, "chance", next.chance()));
+		edits.add(next.legacyChance() == 1.0 ? new TomlEdit.Remove(table, "chance") : new TomlEdit.Put(table, "chance", next.legacyChance()));
+		edits.add(next.chancePercent().isPresent() ? new TomlEdit.Put(table, "chance_percent", next.chancePercent().getAsDouble())
+				: new TomlEdit.Remove(table, "chance_percent"));
 		edits.add(next.limit().isPresent() ? new TomlEdit.Put(table, "limit", next.limit().getAsInt()) : new TomlEdit.Remove(table, "limit"));
 		edits.add(next.enchant() ? new TomlEdit.Remove(table, "enchant") : new TomlEdit.Put(table, "enchant", false));
 		if (next.isDefault()) edits.add(new TomlEdit.DropEmptyTable(table));

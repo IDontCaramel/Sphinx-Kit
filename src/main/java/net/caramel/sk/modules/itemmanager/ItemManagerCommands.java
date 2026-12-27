@@ -36,9 +36,12 @@ final class ItemManagerCommands {
 				.then(literal("rates").then(item().then(argument("rate", StringArgument.word())
 						.executes(context -> edit(context, "rate", RuleValues::rate,
 								rate -> rule -> rule.withRate(rate), rule -> "rate " + rule.rate())))))
-				.then(literal("chance").then(item().then(argument("chance", StringArgument.word())
-						.executes(context -> edit(context, "chance", RuleValues::chance,
-								chance -> rule -> rule.withChance(chance), rule -> "chance " + rule.chance())))))
+				.then(literal("chance").then(item()
+						.executes(ItemManagerCommands::showChance)
+						.then(literal("reset").executes(context -> change(context, ItemRule::resetChance, rule -> "chance reset to original")))
+						.then(argument("chance", StringArgument.word())
+								.executes(context -> edit(context, "chance", RuleValues::chance,
+										chance -> rule -> rule.withChance(chance), ItemManagerCommands::describeChance)))))
 				.then(literal("limit").then(item()
 						.then(literal("reset").executes(context -> change(context,
 								rule -> rule.withLimit(OptionalInt.empty()), rule -> "no limit")))
@@ -50,6 +53,25 @@ final class ItemManagerCommands {
 								allowed -> rule -> rule.withEnchant(allowed),
 								rule -> rule.enchant() ? "enchanting allowed" : "enchanting blocked")))))
 				.then(protect()));
+	}
+
+	private static String describeChance(ItemRule rule) {
+		if (rule.chancePercent().isPresent()) return "chance " + rule.chancePercent().getAsDouble() + "%";
+		if (rule.hasChance()) return "legacy chance multiplier " + rule.legacyChance();
+		return "original chance";
+	}
+
+	private static int showChance(CommandContext<CommandSourceStack> context) {
+		CommandSourceStack source = context.getSource();
+		Identifier id = IdentifierArgument.getId(context, "item");
+		if (!BuiltInRegistries.ITEM.containsKey(id)) {
+			source.sendFailure(Component.literal("unknown item: " + id));
+			return 0;
+		}
+		String original = LootOdds.describe(source.getServer().reloadableRegistries().lookup(), id);
+		String current = describeChance(ItemManagerModule.settings().rule(id));
+		source.sendSuccess(() -> Component.literal(id + ": " + current + "\n" + original), false);
+		return 1;
 	}
 
 	private static LiteralArgumentBuilder<CommandSourceStack> protect() {
