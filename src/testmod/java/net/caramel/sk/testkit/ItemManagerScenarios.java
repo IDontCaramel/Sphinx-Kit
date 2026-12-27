@@ -454,7 +454,8 @@ final class ItemManagerScenarios {
 			chest.unpackLootTable(looter);
 			chests += chest.countItem(Items.DIAMOND);
 			ChestBlockEntity outpost = chest(level, chestPos);
-			outpost.setLootTable(lootKey("minecraft:chests/pillager_outpost"), i + 1L);
+			// Neighbouring seeds give nearly the same first roll, so spread them out.
+			outpost.setLootTable(lootKey("minecraft:chests/pillager_outpost"), (i + 1L) * 0x9E3779B97F4A7C15L);
 			outpost.unpackLootTable(looter);
 			crossbows += outpost.countItem(Items.CROSSBOW);
 			brushed += count(brush(level, base.offset(14, 0, 20), looter, "sktest:rare_diamond"), Items.DIAMOND);
@@ -942,6 +943,84 @@ final class ItemManagerScenarios {
 				&& pat.getInventory().countItem(Items.DIAMOND_SWORD) == 0 && anvil.getSlot(1).getItem().is(Items.ENCHANTED_BOOK),
 				"levels " + pat.experienceLevel);
 		pat.closeContainer();
+
+		enchantLimits(server, level, table, pat, book, checks);
+	}
+
+	private static void enchantLimits(MinecraftServer server, ServerLevel level, BlockPos table, TestPlayer pat, ItemStack sharpnessBook, Checks checks) {
+		var enchantments = level.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+		command(server, "im enchant diamond_sword reset");
+		command(server, "im enchant diamond_sword sharpness 2");
+		command(server, "im enchant diamond_sword minecraft:unbreaking 0");
+		int sharp = 0;
+		int purchases = 0;
+		boolean previewOk = true;
+		boolean resultOk = true;
+		boolean agree = true;
+		for (int seed = 0; seed < 200; seed++) {
+			pat.experienceLevel = 30;
+			EnchantmentMenu menu = new EnchantmentMenu(1, pat.getInventory(), ContainerLevelAccess.create(level, table));
+			pat.containerMenu = menu;
+			menu.setData(3, seed);
+			menu.getSlot(1).set(new ItemStack(Items.LAPIS_LAZULI, 3));
+			menu.getSlot(0).set(new ItemStack(Items.DIAMOND_SWORD));
+			for (int i = 0; i < 3; i++) {
+				if (menu.costs[i] == 0) continue;
+				Holder<Enchantment> clue = enchantments.asHolderIdMap().byId(menu.enchantClue[i]);
+				previewOk &= clue != null && !clue.is(Enchantments.UNBREAKING) && !(clue.is(Enchantments.SHARPNESS) && menu.levelClue[i] > 2);
+			}
+			if (menu.costs[2] == 0) continue;
+			Holder<Enchantment> offered = enchantments.asHolderIdMap().byId(menu.enchantClue[2]);
+			int offeredLevel = menu.levelClue[2];
+			if (!menu.clickMenuButton(pat, 2)) continue;
+			purchases++;
+			var got = EnchantmentHelper.getEnchantmentsForCrafting(menu.getSlot(0).getItem());
+			int sharpness = got.getLevel(enchantment(level, Enchantments.SHARPNESS));
+			if (sharpness > 0) sharp++;
+			agree &= offered != null && got.getLevel(offered) == offeredLevel;
+			resultOk &= !got.isEmpty() && sharpness <= 2 && got.getLevel(enchantment(level, Enchantments.UNBREAKING)) == 0;
+		}
+		checks.check("limits: table previews respect them", previewOk, "a preview broke a limit");
+		checks.check("limits: the table gives what it previews", agree && purchases > 0, "a purchase differed from its preview");
+		checks.check("limits: table results respect them", resultOk && purchases > 0 && sharp > 0, purchases + " purchases, " + sharp + " with Sharpness");
+
+		for (var key : enchantments.registryKeySet()) command(server, "im enchant diamond_sword " + key.identifier() + " 0");
+		pat.experienceLevel = 30;
+		EnchantmentMenu none = new EnchantmentMenu(1, pat.getInventory(), ContainerLevelAccess.create(level, table));
+		none.getSlot(1).set(new ItemStack(Items.LAPIS_LAZULI, 3));
+		none.getSlot(0).set(new ItemStack(Items.DIAMOND_SWORD));
+		checks.check("limits: a table with nothing left to roll offers nothing", Arrays.stream(none.costs).allMatch(cost -> cost == 0)
+				&& !none.clickMenuButton(pat, 0) && pat.experienceLevel == 30, "costs " + Arrays.toString(none.costs));
+		command(server, "im reset diamond_sword");
+		none.slotsChanged(none.getSlot(0).container);
+		checks.check("/im reset brings the offers back", none.costs[0] > 0, "costs " + Arrays.toString(none.costs));
+		for (var key : enchantments.registryKeySet()) command(server, "im enchant diamond_sword " + key.identifier() + " 0");
+		none.clickMenuButton(pat, 0);
+		checks.check("limits: a stale offer spends nothing after limits tighten", pat.experienceLevel == 30 && none.getSlot(1).getItem().getCount() == 3
+				&& !EnchantmentHelper.hasAnyEnchantments(none.getSlot(0).getItem()), "levels " + pat.experienceLevel);
+		command(server, "im reset diamond_sword");
+
+		AnvilMenu anvil = new AnvilMenu(1, pat.getInventory(), ContainerLevelAccess.create(level, table));
+		pat.containerMenu = anvil;
+		command(server, "im enchant diamond_sword sharpness 2");
+		checks.check("limits: anvil refuses a level over the limit",
+				anvilResult(anvil, new ItemStack(Items.DIAMOND_SWORD), sharpnessBook.copy(), null).isEmpty(), "result shown");
+		checks.check("limits: anvil allows up to the limit", !anvilResult(anvil, enchanted(level, Items.DIAMOND_SWORD, Enchantments.SHARPNESS, 1),
+				enchanted(level, Items.DIAMOND_SWORD, Enchantments.SHARPNESS, 1), null).isEmpty(), "no result");
+		checks.check("limits: anvil allows other enchantments", !anvilResult(anvil, new ItemStack(Items.DIAMOND_SWORD),
+				enchanted(level, Items.DIAMOND_SWORD, Enchantments.LOOTING, 3), null).isEmpty(), "no result");
+		checks.check("limits: a level already over the limit stays", !anvilResult(anvil, enchanted(level, Items.DIAMOND_SWORD, Enchantments.SHARPNESS, 5),
+				enchanted(level, Items.DIAMOND_SWORD, Enchantments.LOOTING, 1), null).isEmpty(), "no result");
+		command(server, "im enchant diamond_sword reset");
+		anvilResult(anvil, new ItemStack(Items.DIAMOND_SWORD), sharpnessBook.copy(), null);
+		pat.experienceLevel = 30;
+		command(server, "im enchant diamond_sword sharpness 2");
+		anvil.clicked(2, 0, ContainerInput.PICKUP, pat);
+		checks.check("limits: a stale anvil result cannot be taken after a limit tightens", pat.experienceLevel == 30
+				&& anvil.getCarried().isEmpty() && anvil.getSlot(1).getItem().is(Items.ENCHANTED_BOOK), "levels " + pat.experienceLevel);
+		pat.closeContainer();
+		command(server, "im enchant diamond_sword reset");
+		command(server, "im enchant diamond_sword false");
 	}
 
 	private static ItemStack anvilResult(AnvilMenu anvil, ItemStack target, ItemStack addition, String name) {

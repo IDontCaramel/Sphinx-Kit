@@ -8,6 +8,9 @@ public final class RuleValues {
 	/** The largest accepted percentage or legacy multiplier. */
 	public static final double MAX_CHANCE = 100.0;
 
+	/** The highest enchantment level the game stores. */
+	public static final int MAX_ENCHANT_LEVEL = 255;
+
 	private RuleValues() {
 	}
 
@@ -33,20 +36,22 @@ public final class RuleValues {
 	}
 
 	public static int limit(String raw) {
-		if (!raw.matches("-?\\d+")) throw new IllegalArgumentException("limit \"" + raw + "\" must be a whole number");
-		if (raw.startsWith("-")) throw new IllegalArgumentException("limit " + raw + " cannot be negative");
-		try {
-			return Integer.parseInt(raw);
-		} catch (NumberFormatException e) {
-			throw new IllegalArgumentException("limit " + raw + " exceeds the maximum of " + Integer.MAX_VALUE);
-		}
+		return wholeNumber("limit", raw, Integer.MAX_VALUE);
 	}
 
-	public static boolean enchant(String raw) {
-		return switch (raw) {
-			case "true" -> true;
-			case "false" -> false;
-			default -> throw new IllegalArgumentException("\"" + raw + "\" must be true or false");
-		};
+	public static int maxLevel(String raw) {
+		return wholeNumber("level", raw, MAX_ENCHANT_LEVEL);
+	}
+
+	private static int wholeNumber(String name, String raw, int max) {
+		if (!raw.matches("-?\\d+")) throw new IllegalArgumentException(name + " \"" + raw + "\" must be a whole number");
+		if (raw.startsWith("-")) throw new IllegalArgumentException(name + " " + raw + " cannot be negative");
+		try {
+			int value = Integer.parseInt(raw);
+			if (value <= max) return value;
+		} catch (NumberFormatException e) {
+			// Too large for an int, so over every maximum.
+		}
+		throw new IllegalArgumentException(name + " " + raw + " exceeds the maximum of " + max);
 	}
 }

@@ -117,10 +117,13 @@ class ItemLimitsTest {
 
 	@Test
 	void enchantComparisonSeesAddedAndRaisedLevels() {
-		assertFalse(EnchantRules.adds(Map.of("sharpness", 3), Map.of("sharpness", 3)));
-		assertFalse(EnchantRules.adds(Map.of("sharpness", 3, "unbreaking", 1), Map.of("sharpness", 3)), "a repair that keeps or loses levels");
-		assertTrue(EnchantRules.adds(Map.of("sharpness", 3), Map.of("sharpness", 4)));
-		assertTrue(EnchantRules.adds(Map.of("sharpness", 3), Map.of("sharpness", 3, "mending", 1)));
-		assertTrue(EnchantRules.adds(Map.<String, Integer>of(), Map.of("sharpness", 1)));
+		assertFalse(EnchantRules.exceeds(Map.of("sharpness", 3), Map.of("sharpness", 3), key -> 0));
+		assertFalse(EnchantRules.exceeds(Map.of("sharpness", 3, "unbreaking", 1), Map.of("sharpness", 3), key -> 0), "a repair that keeps or loses levels");
+		assertTrue(EnchantRules.exceeds(Map.of("sharpness", 3), Map.of("sharpness", 4), key -> 0));
+		assertTrue(EnchantRules.exceeds(Map.of("sharpness", 3), Map.of("sharpness", 3, "mending", 1), key -> 0));
+		assertTrue(EnchantRules.exceeds(Map.<String, Integer>of(), Map.of("sharpness", 1), key -> 0));
+		assertFalse(EnchantRules.exceeds(Map.of("sharpness", 1), Map.of("sharpness", 3), key -> 3), "up to the limit");
+		assertTrue(EnchantRules.exceeds(Map.of("sharpness", 3), Map.of("sharpness", 4), key -> 3));
+		assertFalse(EnchantRules.exceeds(Map.of("sharpness", 5), Map.of("sharpness", 5), key -> 3), "an existing level over the limit stays");
 	}
 }

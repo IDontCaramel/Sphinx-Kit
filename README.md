@@ -73,6 +73,11 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
+| `/im enchant minecraft:diamond_sword minecraft:sharpness 3` | Let players add Sharpness to diamond swords only up to level 3. Use 0 to block it |
+| `/im enchant minecraft:diamond_sword minecraft:sharpness reset` | Remove that enchantment limit |
+| `/im enchant minecraft:diamond_sword reset` | Remove every enchanting rule from diamond swords |
+| `/im reset minecraft:diamond` | Remove every rule for diamonds: rate, chance, limit and enchanting |
+| `/im reset all` | Remove the rules for all items. Death drop protection stays as set |
 | `/im protect armor` | Let only the player who died pick up the armor they drop |
 | `/im protect armor false` | Let anyone pick up dropped armor again |
 | `/town create <name> <player>` | Create a town with the given player as leader. Requires `sphinx-kit.towns.admin` (operator level 2 by default) |
@@ -103,6 +108,8 @@ Both commands accept numbers from 0 to 100, including decimals. A rate of 1 give
 New overrides use `chance_percent` in the settings file. Existing `chance` multipliers keep their old behavior until you set a percentage or reset that item.
 
 Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
+
+Enchanting rules apply at enchanting tables and anvils. A table never rolls a blocked enchantment and lowers a limited one to its limit. An anvil shows no result when it would add or raise an enchantment past the limit. Enchanted gear from loot, trades and commands is not affected.
 
 `/im protect` takes one of these categories. When a player dies, protected items drop, but only that player can pick them up. Other players, mobs and hoppers cannot take them. They despawn after the usual 5 minutes, and fire, lava, explosions and the void still destroy them. Protected items inside bundles or shulker boxes are not reserved. Items with Curse of Vanishing are still destroyed.
 

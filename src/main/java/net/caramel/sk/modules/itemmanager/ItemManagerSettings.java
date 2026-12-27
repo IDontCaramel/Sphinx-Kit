@@ -14,10 +14,12 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalDouble;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.UnaryOperator;
+import java.util.stream.Stream;
 
 /**
  * Item Manager's settings: storage counting switches, the categories reserved for their owner on death, and the rules that
@@ -29,7 +31,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 
 	private static final Set<String> SWITCHES = Set.of("count_bundle_contents", "count_shulker_contents");
 
-	/** {@code [item-manager]} with the counting switches, {@code [item-manager.protect]} with a switch per category, and one {@code [item-manager.items."<id>"]} table per rule. */
+	/** {@code [item-manager]} with the counting switches, {@code [item-manager.protect]} with a switch per category, and one {@code [item-manager.items."<id>"]} table per rule, with enchantment caps in its {@code enchantments} table. */
 	public static final SettingsFormat<ItemManagerSettings> FORMAT = new SettingsFormat<>(
 			table -> {
 				table.allowOnly(Set.of("count_bundle_contents", "count_shulker_contents", "protect", "items"));
@@ -47,6 +49,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 					rule.chancePercent().ifPresent(percent -> written.put("chance_percent", percent));
 					rule.limit().ifPresent(limit -> written.put("limit", limit));
 					if (!rule.enchant()) written.put("enchant", false);
+					rule.maxLevels().forEach((enchantment, max) -> written.table("enchantments").put(enchantment.toString(), max));
 				});
 			},
 			List.of(new SettingsFormat.LegacySource<>("sphinx-kit/item-manager.toml", root -> {
@@ -99,16 +102,28 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 	}
 
 	private static ItemRule rule(SettingsTable table) throws SettingsException {
-		table.allowOnly(Set.of("rate", "chance", "chance_percent", "limit", "enchant"));
+		table.allowOnly(Set.of("rate", "chance", "chance_percent", "limit", "enchant", "enchantments"));
 		double rate = number(table, "rate", RuleValues.MAX_RATE);
 		double chance = number(table, "chance", RuleValues.MAX_CHANCE);
 		OptionalInt limit = table.has("limit")
 				? OptionalInt.of(table.integer("limit", 0, 0, Integer.MAX_VALUE, "must be a whole number of at least 0"))
 				: OptionalInt.empty();
-		ItemRule rule = new ItemRule(rate, chance, limit, table.bool("enchant", true));
+		ItemRule rule = new ItemRule(rate, chance, limit, table.bool("enchant", true), maxLevels(table.table("enchantments")), OptionalDouble.empty());
 		if (!table.has("chance_percent")) return rule;
 		if (table.has("chance")) throw table.problem("chance_percent", "cannot be combined with legacy chance");
 		return rule.withChance(number(table, "chance_percent", RuleValues.MAX_CHANCE));
+	}
+
+	private static Map<Identifier, Integer> maxLevels(SettingsTable table) throws SettingsException {
+		Map<Identifier, Integer> levels = new LinkedHashMap<>();
+		for (Map.Entry<String, JsonNode> entry : table.entries()) {
+			Identifier id = Identifier.tryParse(entry.getKey());
+			if (id == null) throw table.problem(entry.getKey(), "is not a valid enchantment ID");
+			int max = table.integer(entry.getKey(), 0, 0, RuleValues.MAX_ENCHANT_LEVEL,
+					"must be a whole number from 0 to " + RuleValues.MAX_ENCHANT_LEVEL);
+			if (levels.put(id, max) != null) throw table.problem(entry.getKey(), "names the same enchantment as another entry");
+		}
+		return levels;
 	}
 
 	private static double number(SettingsTable table, String key, double max) throws SettingsException {
@@ -138,7 +153,33 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 				: new TomlEdit.Remove(table, "chance_percent"));
 		edits.add(next.limit().isPresent() ? new TomlEdit.Put(table, "limit", next.limit().getAsInt()) : new TomlEdit.Remove(table, "limit"));
 		edits.add(next.enchant() ? new TomlEdit.Remove(table, "enchant") : new TomlEdit.Put(table, "enchant", false));
+		edits.addAll(maxLevelEdits(section.path("items").path(key).path("enchantments"), table, next.maxLevels()));
 		if (next.isDefault()) edits.add(new TomlEdit.DropEmptyTable(table));
+		return edits;
+	}
+
+	/** Touches only the caps that change, so a hand-written inline table does not get in the way of other edits. */
+	private static List<TomlEdit> maxLevelEdits(JsonNode written, List<String> rule, Map<Identifier, Integer> next) {
+		List<String> table = Stream.concat(rule.stream(), Stream.of("enchantments")).toList();
+		List<TomlEdit> edits = new ArrayList<>();
+		Map<Identifier, Integer> added = new TreeMap<>(next);
+		for (Iterator<String> keys = written.fieldNames(); keys.hasNext(); ) {
+			String key = keys.next();
+			Integer max = added.remove(Identifier.tryParse(key));
+			if (max == null) edits.add(new TomlEdit.Remove(table, key));
+			else if (written.path(key).intValue() != max) edits.add(new TomlEdit.Put(table, key, max));
+		}
+		added.forEach((id, max) -> edits.add(new TomlEdit.Put(table, id.toString(), max)));
+		if (next.isEmpty()) edits.add(new TomlEdit.DropEmptyTable(table));
+		return edits;
+	}
+
+	/** The edits that remove every item rule. */
+	static List<TomlEdit> resetEdits(JsonNode section) {
+		List<TomlEdit> edits = new ArrayList<>();
+		for (Iterator<String> keys = section.path("items").fieldNames(); keys.hasNext(); ) {
+			edits.addAll(edits(section, Identifier.parse(keys.next()), ItemRule.DEFAULT));
+		}
 		return edits;
 	}
 

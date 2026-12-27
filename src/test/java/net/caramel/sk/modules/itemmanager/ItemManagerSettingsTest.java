@@ -6,6 +6,7 @@ import net.minecraft.resources.Identifier;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Map;
 import java.util.OptionalInt;
 import java.util.Set;
 
@@ -84,6 +85,70 @@ class ItemManagerSettingsTest {
 	}
 
 	@Test
+	void enchantmentLimitsAreSavedAndRead() throws Exception {
+		Identifier sharpness = Identifier.parse("minecraft:sharpness");
+		Identifier mending = Identifier.parse("minecraft:mending");
+		ItemRule limited = parse(EXAMPLE).rule(SWORD).withMaxLevel(sharpness, OptionalInt.of(3)).withMaxLevel(mending, OptionalInt.of(0));
+		String text = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(TestModules.section("item-manager", EXAMPLE).raw(), SWORD, limited));
+		assertEquals(EXAMPLE + "\n[item-manager.items.\"minecraft:diamond_sword\".enchantments]\n\"minecraft:mending\" = 0\n\"minecraft:sharpness\" = 3\n", text);
+		assertEquals(limited, parse(text).rule(SWORD));
+
+		var section = TestModules.section("item-manager", text);
+		assertEquals(EXAMPLE, TomlText.apply(text, ItemManagerSettings.edits(section.raw(), SWORD, ItemRule.DEFAULT.withEnchant(false))));
+	}
+
+	@Test
+	void blockingAllEnchantingOverridesLimits() {
+		Identifier sharpness = Identifier.parse("minecraft:sharpness");
+		ItemRule rule = ItemRule.DEFAULT.withMaxLevel(sharpness, OptionalInt.of(3));
+		assertEquals(3, rule.maxLevel(sharpness));
+		assertEquals(0, rule.withEnchant(false).maxLevel(sharpness));
+	}
+
+	@Test
+	void chanceAndEnchantmentLimitsKeepEachOther() {
+		Identifier sharpness = Identifier.parse("minecraft:sharpness");
+		ItemRule both = ItemRule.DEFAULT.withMaxLevel(sharpness, OptionalInt.of(3)).withChance(25).withRate(2).withLimit(OptionalInt.of(1));
+		assertEquals(3, both.maxLevel(sharpness));
+		assertEquals(3, both.resetChance().maxLevel(sharpness));
+		assertEquals(25, both.withoutEnchantRules().chancePercent().orElseThrow());
+		assertEquals(25, both.withMaxLevel(sharpness, OptionalInt.empty()).withEnchant(false).chancePercent().orElseThrow());
+	}
+
+	@Test
+	void resettingEveryRuleKeepsTheOtherSettings() throws Exception {
+		String text = EXAMPLE + "\n[item-manager.items.elytra]\nchance_percent = 5.0\n\n[item-manager.items.elytra.enchantments]\nmending = 0\n\n[item-manager.protect]\narmor = true\n";
+		ItemManagerSettings reset = parse(TomlText.apply(text, ItemManagerSettings.resetEdits(TestModules.section("item-manager", text).raw())));
+		assertEquals(new ItemManagerSettings(true, false, Set.of(ItemCategory.ARMOR), Map.of()), reset);
+	}
+
+	@Test
+	void enchantmentLimitsWorkWithoutAParentTableAndKeepTheirKeys() throws Exception {
+		String text = "[item-manager.items.diamond_sword.enchantments]\nsharpness = 3\n";
+		var section = TestModules.section("item-manager", text);
+		ItemRule rule = parse(text).rule(SWORD);
+		assertEquals(3, rule.maxLevel(Identifier.parse("sharpness")));
+		assertEquals(text.replace("3", "2"), TomlText.apply(text,
+				ItemManagerSettings.edits(section.raw(), SWORD, rule.withMaxLevel(Identifier.parse("sharpness"), OptionalInt.of(2)))));
+		ItemRule blocked = rule.withEnchant(false);
+		assertEquals(blocked, parse(TomlText.apply(text, ItemManagerSettings.edits(section.raw(), SWORD, blocked))).rule(SWORD));
+	}
+
+	@Test
+	void inlineEnchantmentLimitsDoNotBlockOtherEdits() throws Exception {
+		String text = "[item-manager.items.diamond_sword]\nenchantments = { sharpness = 3 }\n";
+		var section = TestModules.section("item-manager", text);
+		assertEquals(text + "rate = 2.0\n", TomlText.apply(text, ItemManagerSettings.edits(section.raw(), SWORD, parse(text).rule(SWORD).withRate(2))));
+	}
+
+	@Test
+	void rejectsInvalidEnchantmentLimits() {
+		for (String entry : List.of("sharpness = -1", "sharpness = 256", "sharpness = true", "\"Bad Id\" = 1", "sharpness = 1\n\"minecraft:sharpness\" = 2")) {
+			assertEquals(1, TestModules.problems("item-manager", "[item-manager.items.diamond_sword.enchantments]\n" + entry + "\n").size(), entry);
+		}
+	}
+
+	@Test
 	void chanceIsSavedAndRead() throws Exception {
 		var section = TestModules.section("item-manager", EXAMPLE);
 		String text = TomlText.apply(EXAMPLE, ItemManagerSettings.edits(section.raw(), Identifier.parse("minecraft:heavy_core"), ItemRule.DEFAULT.withChance(10)));
@@ -139,7 +204,10 @@ class ItemManagerSettingsTest {
 		assertEquals("chance 101 exceeds the maximum of 100",
 				assertThrows(IllegalArgumentException.class, () -> RuleValues.chance("101")).getMessage());
 		assertEquals(Integer.MAX_VALUE, RuleValues.limit("2147483647"));
-		assertTrue(RuleValues.enchant("true"));
-		assertFalse(RuleValues.enchant("false"));
+		assertEquals(255, RuleValues.maxLevel("255"));
+		assertEquals("level 256 exceeds the maximum of 255",
+				assertThrows(IllegalArgumentException.class, () -> RuleValues.maxLevel("256")).getMessage());
+		assertEquals("level -1 cannot be negative",
+				assertThrows(IllegalArgumentException.class, () -> RuleValues.maxLevel("-1")).getMessage());
 	}
 }
