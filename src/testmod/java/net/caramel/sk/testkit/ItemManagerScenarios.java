@@ -19,6 +19,8 @@ import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.ai.memory.MemoryModuleType;
+import net.minecraft.world.entity.ai.sensing.NearestItemSensor;
 import net.minecraft.world.entity.animal.chicken.Chicken;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.piglin.Piglin;
@@ -48,6 +50,7 @@ import net.minecraft.world.level.GameType;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.BrushableBlockEntity;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.block.entity.HopperBlockEntity;
 import net.minecraft.world.level.block.entity.ShulkerBoxBlockEntity;
 import net.minecraft.world.level.block.entity.TrialSpawnerBlockEntity;
 import net.minecraft.world.level.block.entity.vault.VaultBlockEntity;
@@ -350,21 +353,59 @@ final class ItemManagerScenarios {
 		inventory.setItem(3, new ItemStack(Items.DIAMOND_PICKAXE));
 		inventory.setItem(4, new ItemStack(Items.DIAMOND_SWORD));
 		inventory.setItem(20, new ItemStack(Items.DIAMOND, 5));
+		victim.containerMenu.setCarried(new ItemStack(Items.DIAMOND_HELMET));
+		victim.inventoryMenu.getSlot(1).set(new ItemStack(Items.IRON_SHOVEL));
 		victim.die(level.damageSources().genericKill());
 
-		int swords = collectDrops(level, victim.blockPosition(), Items.DIAMOND_SWORD, 4);
+		TestPlayer finder = player(level, "Finder", base.offset(0, 0, 12));
+		level.getEntitiesOfClass(ItemEntity.class, new AABB(victim.blockPosition()).inflate(4), drop -> drop.getItem().is(Items.DIAMOND_SWORD)).forEach(drop -> {
+			drop.setNoPickUpDelay();
+			drop.playerTouch(finder);
+		});
+		checks.check("anyone can take unprotected drops", held(finder, Items.DIAMOND_SWORD) == 1, "not taken");
 		int diamonds = collectDrops(level, victim.blockPosition(), Items.DIAMOND, 4);
-		checks.check("unprotected items drop on death", swords == 1 && diamonds == 5, swords + " swords, " + diamonds + " diamonds");
-		boolean leftovers = !level.getEntitiesOfClass(ItemEntity.class, new AABB(victim.blockPosition()).inflate(4)).isEmpty();
-		checks.check("protected items do not drop on death", !leftovers, describeDrops(level, victim.blockPosition()));
+		checks.check("unprotected items drop on death", diamonds == 5, diamonds + " diamonds");
+		List<Item> reserved = List.of(Items.ELYTRA, Items.SHIELD, Items.DIAMOND_PICKAXE, Items.DIAMOND_HELMET, Items.IRON_SHOVEL);
+		List<ItemEntity> drops = level.getEntitiesOfClass(ItemEntity.class, new AABB(victim.blockPosition()).inflate(4));
+		checks.check("protected items drop on death, also from the cursor and crafting slots", drops.size() == reserved.size() && victim.getInventory().isEmpty()
+				&& reserved.stream().allMatch(item -> drops.stream().anyMatch(drop -> drop.getItem().is(item))),
+				describeDrops(level, victim.blockPosition()));
+
+		TestPlayer thief = player(level, "Thief", base.offset(0, 0, 12));
+		ChestBlockEntity chest = new ChestBlockEntity(base, Blocks.CHEST.defaultBlockState());
+		for (ItemEntity drop : drops) {
+			drop.setNoPickUpDelay();
+			drop.playerTouch(thief);
+			HopperBlockEntity.addItem(chest, drop);
+		}
+		checks.check("other players cannot take protected drops", thief.getInventory().isEmpty(), thief.getInventory().toString());
+		checks.check("hoppers cannot take protected drops", chest.isEmpty(), "taken");
+
+		Piglin piglin = EntityTypes.PIGLIN.create(level, EntitySpawnReason.COMMAND);
+		piglin.setPos(victim.position());
+		piglin.setCanPickUpLoot(true);
+		ItemEntity gold = new ItemEntity(level, victim.getX(), victim.getY(), victim.getZ(), new ItemStack(Items.GOLD_INGOT), 0, 0, 0);
+		gold.setTarget(victim.getUUID());
+		level.addFreshEntity(gold);
+		checks.check("mobs ignore reserved items", wantedItem(level, piglin).isEmpty() && gold.hasPickUpDelay(), "wanted");
+		gold.setTarget(null);
+		checks.check("mobs still want ordinary items", wantedItem(level, piglin).filter(gold::equals).isPresent() && !gold.hasPickUpDelay(), "ignored");
+		gold.discard();
 
 		TestPlayer respawned = player(level, "Protected", base.offset(0, 0, 12));
-		respawned.restoreFrom(victim, false);
-		checks.check("protected items return in their slots", respawned.getItemBySlot(EquipmentSlot.CHEST).is(Items.ELYTRA)
-				&& respawned.getItemBySlot(EquipmentSlot.OFFHAND).is(Items.SHIELD)
-				&& respawned.getInventory().getItem(3).is(Items.DIAMOND_PICKAXE), respawned.getInventory().toString());
-		checks.check("dropped and vanishing items do not return", respawned.getItemBySlot(EquipmentSlot.FEET).isEmpty()
-				&& held(respawned, Items.DIAMOND_SWORD) == 0 && held(respawned, Items.DIAMOND) == 0, "still held");
+		drops.forEach(drop -> drop.playerTouch(respawned));
+		checks.check("the owner picks protected drops up after respawning", drops.stream().allMatch(ItemEntity::isRemoved)
+				&& reserved.stream().allMatch(item -> held(respawned, item) == 1),
+				respawned.getInventory().toString());
+		drops.forEach(ItemEntity::discard);
+
+		ItemEntity loose = new ItemEntity(level, base.getX(), base.getY(), base.getZ(), new ItemStack(Items.DIAMOND));
+		checks.check("hoppers still take ordinary drops", !loose.hasPickUpDelay() && HopperBlockEntity.addItem(chest, loose), "left");
+	}
+
+	private static Optional<ItemEntity> wantedItem(ServerLevel level, Piglin piglin) {
+		invoke(NearestItemSensor.class, new NearestItemSensor(), "doTick", level, piglin);
+		return piglin.getBrain().getMemory(MemoryModuleType.NEAREST_VISIBLE_WANTED_ITEM);
 	}
 
 	/** Vaults, trial spawners, bartering and brushing, which each roll loot through their own code. */

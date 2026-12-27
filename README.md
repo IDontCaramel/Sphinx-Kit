@@ -5,7 +5,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **Locksmith** adds chest shops and shop regions.
 - **Sentinel** links Discord accounts, manages whitelisting and handles timed bans.
 - **are-you-dense (ayd)** changes ore generation in new chunks.
-- **Item Manager** sets loot rates and chances, inventory limits and enchanting rules, and which items players keep on death.
+- **Item Manager** sets loot rates and chances, inventory limits and enchanting rules, and which death drops only their owner can pick up.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
 - **Towns** lets admins appoint town leaders, who manage their members. Anyone can view town history.
 - **Lockout** controls which dimensions players can enter through portals.
@@ -71,8 +71,8 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im limit minecraft:diamond 16` | Limit survival players to carrying 16 diamonds |
 | `/im limit minecraft:diamond reset` | Remove that possession limit |
 | `/im enchant minecraft:diamond_sword false` | Block new enchantments on diamond swords |
-| `/im protect armor` | Let players keep armor when they die |
-| `/im protect armor false` | Drop armor on death again |
+| `/im protect armor` | Let only the player who died pick up the armor they drop |
+| `/im protect armor false` | Let anyone pick up dropped armor again |
 | `/town create <name> <player>` | Create a town with the given player as leader. Requires `sphinx-kit.towns.admin` (operator level 2 by default) |
 | `/town stats` | List disbanded towns and their leaders, newest first |
 | `/town stats <name>` | Show the leader, current or final roster, and previous members for each town that used this name |
@@ -98,7 +98,7 @@ Loot rates and chances cover block drops, mobs, fishing, chests and other contai
 
 Both go from 0 to 100, and 1 is vanilla. Item Manager changes save immediately. Limits leave existing items intact, and enchanting rules leave existing enchantments intact.
 
-`/im protect` takes one of these categories. Everything else still drops, and so do protected items inside bundles or shulker boxes. Items with Curse of Vanishing are still destroyed.
+`/im protect` takes one of these categories. When a player dies, protected items drop, but only that player can pick them up. Other players, mobs and hoppers cannot take them. They despawn after the usual 5 minutes, and fire, lava, explosions and the void still destroy them. Protected items inside bundles or shulker boxes are not reserved. Items with Curse of Vanishing are still destroyed.
 
 - `armor`: armor worn by players, elytra and shields
 - `tools`: pickaxes, axes, shovels, hoes, shears, brushes, fishing rods, and flint and steel
