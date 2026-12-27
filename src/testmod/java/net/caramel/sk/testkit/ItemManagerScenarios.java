@@ -454,7 +454,8 @@ final class ItemManagerScenarios {
 			chest.unpackLootTable(looter);
 			chests += chest.countItem(Items.DIAMOND);
 			ChestBlockEntity outpost = chest(level, chestPos);
-			outpost.setLootTable(lootKey("minecraft:chests/pillager_outpost"), i + 1L);
+			// Neighbouring seeds give nearly the same first roll, so spread them out.
+			outpost.setLootTable(lootKey("minecraft:chests/pillager_outpost"), (i + 1L) * 0x9E3779B97F4A7C15L);
 			outpost.unpackLootTable(looter);
 			crossbows += outpost.countItem(Items.CROSSBOW);
 			brushed += count(brush(level, base.offset(14, 0, 20), looter, "sktest:rare_diamond"), Items.DIAMOND);
