@@ -1303,12 +1303,12 @@ def phase_item_manager():
     server.cmd("im rates chicken 1", r"minecraft:chicken: rate 1\.0")
     server.cmd("im rates shulker_box 1", r"minecraft:shulker_box: rate 1\.0")
 
-    server.cmd("im protect armor", r"armor: kept on death")
-    server.cmd("im protect tools true", r"tools: kept on death")
-    server.cmd("sphinx-kit status", r"kept on death: armor, tools")
+    server.cmd("im protect armor", r"armor: death drops reserved for their owner")
+    server.cmd("im protect tools true", r"tools: death drops reserved for their owner")
+    server.cmd("sphinx-kit status", r"death drops reserved for their owner: armor, tools")
     server.testkit(phase, "im-protect")
-    server.cmd("im protect armor false", r"armor: dropped on death")
-    server.cmd("im protect tools false", r"tools: dropped on death")
+    server.cmd("im protect armor false", r"armor: death drops free for anyone")
+    server.cmd("im protect tools false", r"tools: death drops free for anyone")
 
     # The remaining loot sources at three rates, then chances.
     for rate in ("0", "1", "2"):

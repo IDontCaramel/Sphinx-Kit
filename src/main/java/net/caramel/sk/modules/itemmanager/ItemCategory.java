@@ -13,7 +13,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-/** Groups of items that can be protected from loss on death. They are defined by tags, so tagged items from other mods count. */
+/** Groups of items whose death drops can be reserved for their owner. They are defined by tags, so tagged items from other mods count. */
 public enum ItemCategory {
 	ARMOR(ConventionalItemTags.HUMANOID_ARMORS, ConventionalItemTags.SHIELD_TOOLS),
 	TOOLS(ItemTags.PICKAXES, ItemTags.AXES, ItemTags.SHOVELS, ItemTags.HOES, ConventionalItemTags.MINING_TOOL_TOOLS,

@@ -22,7 +22,7 @@ import java.util.function.UnaryOperator;
 import static net.minecraft.commands.Commands.argument;
 import static net.minecraft.commands.Commands.literal;
 
-/** {@code /im rates|chance|limit|enchant} edits the server-wide rule for one item, {@code /im protect} the categories kept on death. */
+/** {@code /im rates|chance|limit|enchant} edits the server-wide rule for one item, {@code /im protect} the categories reserved for their owner on death. */
 final class ItemManagerCommands {
 	private static final SuggestionProvider<CommandSourceStack> ITEMS = SuggestionProviders.serverOnly(
 			(server, context, builder) -> SuggestionContext.suggestResource(BuiltInRegistries.ITEM.keySet(), builder));
@@ -69,7 +69,7 @@ final class ItemManagerCommands {
 			source.sendFailure(Component.literal(error + ", kept the previous settings"));
 			return 0;
 		}
-		source.sendSuccess(() -> Component.literal(category.id() + ": " + (enabled ? "kept on death" : "dropped on death")), true);
+		source.sendSuccess(() -> Component.literal(category.id() + ": " + (enabled ? "death drops reserved for their owner" : "death drops free for anyone")), true);
 		return 1;
 	}
 

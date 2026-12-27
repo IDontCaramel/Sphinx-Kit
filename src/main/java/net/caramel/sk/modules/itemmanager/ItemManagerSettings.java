@@ -20,7 +20,7 @@ import java.util.TreeMap;
 import java.util.function.UnaryOperator;
 
 /**
- * Item Manager's settings: storage counting switches, the categories players keep on death, and the rules that
+ * Item Manager's settings: storage counting switches, the categories reserved for their owner on death, and the rules that
  * differ from the default, keyed by item ID in sorted order. Immutable, so one snapshot can be shared by every thread.
  */
 public record ItemManagerSettings(boolean countBundles, boolean countShulkers, Set<ItemCategory> protectedCategories,
@@ -160,7 +160,7 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 		return new ItemManagerSettings(countBundles, countShulkers, protectedCategories, next);
 	}
 
-	/** True when players keep {@code stack} on death. */
+	/** True when {@code stack} is reserved for its owner on death. */
 	public boolean isProtected(ItemStack stack) {
 		return protectedCategories.stream().anyMatch(category -> category.contains(stack));
 	}
