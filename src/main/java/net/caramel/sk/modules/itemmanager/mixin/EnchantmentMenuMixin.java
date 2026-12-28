@@ -3,6 +3,7 @@ package net.caramel.sk.modules.itemmanager.mixin;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.caramel.sk.modules.itemmanager.EnchantRules;
+import net.caramel.sk.modules.itemmanager.ItemManagerModule;
 import net.minecraft.core.Holder;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.Container;
@@ -51,13 +52,14 @@ abstract class EnchantmentMenuMixin implements EnchantRules.EnchantingSlots {
 			target = "Lnet/minecraft/world/item/enchantment/EnchantmentHelper;selectEnchantment(Lnet/minecraft/util/RandomSource;Lnet/minecraft/world/item/ItemStack;ILjava/util/stream/Stream;)Ljava/util/List;"))
 	private List<EnchantmentInstance> sk$applyLimits(RandomSource random, ItemStack stack, int cost, Stream<Holder<Enchantment>> enchantments,
 			Operation<List<EnchantmentInstance>> original) {
+		if (!ItemManagerModule.hasEnchantRules()) return original.call(random, stack, cost, enchantments);
 		return EnchantRules.capped(stack, original.call(random, stack, cost, EnchantRules.rollable(stack, enchantments)));
 	}
 
 	/** Hides offers the rule left without any enchantment. */
 	@Inject(method = "slotsChanged", at = @At("TAIL"))
 	private void sk$hideOffers(Container container, CallbackInfo ci) {
-		if (container != enchantSlots || !EnchantRules.restricted(enchantSlots.getItem(0))) return;
+		if (!ItemManagerModule.hasEnchantRules() || container != enchantSlots || !EnchantRules.restricted(enchantSlots.getItem(0))) return;
 		boolean blocked = EnchantRules.blocked(enchantSlots.getItem(0));
 		for (int i = 0; i < costs.length; i++) {
 			if (!blocked && enchantClue[i] >= 0) continue;
@@ -70,6 +72,6 @@ abstract class EnchantmentMenuMixin implements EnchantRules.EnchantingSlots {
 
 	@Inject(method = "clickMenuButton", at = @At("HEAD"), cancellable = true)
 	private void sk$refuseBlocked(Player player, int buttonId, CallbackInfoReturnable<Boolean> cir) {
-		if (EnchantRules.blocked(enchantSlots.getItem(0))) cir.setReturnValue(false);
+		if (ItemManagerModule.hasEnchantRules() && EnchantRules.blocked(enchantSlots.getItem(0))) cir.setReturnValue(false);
 	}
 }

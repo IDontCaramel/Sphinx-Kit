@@ -19,6 +19,10 @@ abstract class LivingEntityLootMixin {
 	@WrapOperation(method = "dropFromLootTable(Lnet/minecraft/server/level/ServerLevel;Lnet/minecraft/world/damagesource/DamageSource;ZLnet/minecraft/resources/ResourceKey;Ljava/util/function/Consumer;)V",
 			at = @At(value = "INVOKE", target = "Lnet/minecraft/world/level/storage/loot/LootTable;getRandomItems(Lnet/minecraft/world/level/storage/loot/LootParams;JLjava/util/function/Consumer;)V"))
 	private void sk$scaleDeathLoot(LootTable table, LootParams params, long seed, Consumer<ItemStack> output, Operation<Void> original) {
+		if (!LootScaling.hasLootRules()) {
+			original.call(table, params, seed, output);
+			return;
+		}
 		ObjectArrayList<ItemStack> rolled = new ObjectArrayList<>();
 		original.call(table, params, seed, (Consumer<ItemStack>) rolled::add);
 		LootScaling.generate(table, params, rolled).forEach(output);

@@ -105,7 +105,7 @@ class LootScalingTest {
 		assertEquals(6, scaled.get(0).getCount());
 		assertEquals(3, scaled.get(1).getCount());
 		assertSame(shulker, scaled.get(2));
-		assertEquals(1.0, LootScaling.rateFor(ItemManagerModule.settings(), new ItemStack(Items.DIAMOND_ORE)), "Silk Touch ore keeps its own rule");
+		assertEquals(1.0, LootScaling.rateFor(new ItemStack(Items.DIAMOND_ORE)), "Silk Touch ore keeps its own rule");
 	}
 
 	@Test

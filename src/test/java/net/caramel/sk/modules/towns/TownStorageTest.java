@@ -216,6 +216,27 @@ class TownStorageTest {
 		assertEquals(ALEX, loaded.byName("alpha").orElseThrow().owner());
 	}
 
+	@Test
+	void formingCacheTracksDeadlinesAcrossLifecycleAndReload() {
+		assertFalse(storage.hasForming());
+		Town first = town("First", OWNER, "Owner");
+		assertTrue(storage.hasForming());
+		assertEquals(DEADLINE, storage.earliestDeadline());
+		assertEquals(List.of(), storage.expire(DEADLINE - 1, 3));
+
+		storage.add(first, ALEX, "Alex", DEFAULTS);
+		storage.add(first, PAT, "Pat", DEFAULTS);
+		assertFalse(storage.hasForming(), "established town clears forming flag");
+
+		Town second = town("Second", player(10), "Ten");
+		assertTrue(storage.hasForming());
+		TownStorage loaded = TownStorage.CODEC.parse(JsonOps.INSTANCE, save()).getOrThrow();
+		assertTrue(loaded.hasForming());
+		assertEquals(DEADLINE, loaded.earliestDeadline());
+		assertEquals(List.of(second), storage.expire(DEADLINE, 3));
+		assertFalse(storage.hasForming());
+	}
+
 	private JsonElement save() {
 		return TownStorage.CODEC.encodeStart(JsonOps.INSTANCE, storage).getOrThrow();
 	}

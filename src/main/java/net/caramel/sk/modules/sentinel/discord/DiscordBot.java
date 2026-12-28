@@ -27,8 +27,10 @@ public final class DiscordBot {
 	 * they were made. Otherwise taking the banned role away for an old ban could land after
 	 * giving it for a new one.
 	 */
-	private static final ExecutorService ROLE_CHANGES =
-			Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sentinel-roles").factory());
+	private static final class RoleExecutor {
+		static final ExecutorService INSTANCE =
+				Executors.newSingleThreadExecutor(Thread.ofVirtual().name("sentinel-roles").factory());
+	}
 
 	private final SentinelConfig config;
 	private final JDA jda;
@@ -42,6 +44,7 @@ public final class DiscordBot {
 	public static DiscordBot start(SentinelConfig config, Object... listeners) {
 		JDA jda = JDABuilder.createLight(config.discord.token,
 						EnumSet.of(GatewayIntent.GUILD_MESSAGES, GatewayIntent.MESSAGE_CONTENT))
+				.setEnableShutdownHook(false)
 				.addEventListeners(listeners)
 				.build();
 		return new DiscordBot(config, jda);
@@ -99,7 +102,7 @@ public final class DiscordBot {
 				Thread.currentThread().interrupt();
 				throw new RuntimeException(e);
 			}
-		}, ROLE_CHANGES);
+		}, RoleExecutor.INSTANCE);
 	}
 
 	/** Posts a message in the given channel. User mentions in it ping the user. */

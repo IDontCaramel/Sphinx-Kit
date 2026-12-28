@@ -3,6 +3,7 @@ package net.caramel.sk.modules.itemmanager.mixin;
 import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import net.caramel.sk.modules.itemmanager.ClickGuard;
+import net.caramel.sk.modules.itemmanager.ItemLimits;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.InteractionResult;
 import net.minecraft.world.entity.Entity;
@@ -15,6 +16,8 @@ import org.spongepowered.asm.mixin.Mixin;
 abstract class PlayerInteractMixin {
 	@WrapMethod(method = "interactOn")
 	private InteractionResult sk$guardInteract(Entity entity, InteractionHand hand, Vec3 location, Operation<InteractionResult> original) {
-		return ClickGuard.produced((Player) (Object) this, () -> original.call(entity, hand, location));
+		Player player = (Player) (Object) this;
+		if (!ItemLimits.applies(player)) return original.call(entity, hand, location);
+		return ClickGuard.produced(player, () -> original.call(entity, hand, location));
 	}
 }

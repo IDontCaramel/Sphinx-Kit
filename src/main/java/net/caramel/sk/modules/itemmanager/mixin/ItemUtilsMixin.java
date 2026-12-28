@@ -13,6 +13,7 @@ import org.spongepowered.asm.mixin.Mixin;
 abstract class ItemUtilsMixin {
 	@WrapMethod(method = "createFilledResult(Lnet/minecraft/world/item/ItemStack;Lnet/minecraft/world/entity/player/Player;Lnet/minecraft/world/item/ItemStack;Z)Lnet/minecraft/world/item/ItemStack;")
 	private static ItemStack sk$deliver(ItemStack used, Player player, ItemStack result, boolean limitCreativeStackSize, Operation<ItemStack> original) {
+		if (!ItemLimits.applies(player)) return original.call(used, player, result, limitCreativeStackSize);
 		return ItemLimits.filledResult(used, player, result, () -> original.call(used, player, result, limitCreativeStackSize));
 	}
 }

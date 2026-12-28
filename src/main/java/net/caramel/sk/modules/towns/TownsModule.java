@@ -51,6 +51,7 @@ public final class TownsModule implements SkModule<TownsSettings> {
 		});
 		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
 			server = null;
+			TownStorage.clearCache();
 			TownCommands.clearPending();
 		});
 		ServerTickEvents.END_SERVER_TICK.register(running -> {
@@ -73,14 +74,16 @@ public final class TownsModule implements SkModule<TownsSettings> {
 	}
 
 	private static void expireTowns(MinecraftServer running) {
+		TownStorage storage = TownStorage.findDirect(running);
+		if (storage == null || !storage.hasForming()) return;
+		long now = System.currentTimeMillis();
+		if (now < storage.earliestDeadline()) return;
 		int minPlayers = settings.minPlayers();
-		TownStorage.find(running).ifPresent(storage -> {
-			for (Town town : storage.expire(System.currentTimeMillis(), minPlayers)) {
-				LOGGER.info("Disbanded town {}: it did not reach {} players within 1 hour", town.name(), minPlayers);
-				String message = "The town " + town.name() + " was disbanded because it did not reach " + minPlayers + " players within 1 hour.";
-				town.members().keySet().forEach(id -> tell(running, id, message));
-			}
-		});
+		for (Town town : storage.expire(now, minPlayers)) {
+			LOGGER.info("Disbanded town {}: it did not reach {} players within 1 hour", town.name(), minPlayers);
+			String message = "The town " + town.name() + " was disbanded because it did not reach " + minPlayers + " players within 1 hour.";
+			town.members().keySet().forEach(id -> tell(running, id, message));
+		}
 	}
 
 	/** Messages the player if they are online. */

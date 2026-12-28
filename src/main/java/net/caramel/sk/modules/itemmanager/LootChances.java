@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.JsonOps;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -13,6 +14,7 @@ import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.SingleRecipeInput;
@@ -29,17 +31,62 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.DoubleSupplier;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
 /** Decide each percentage once per source, then obtain matching stacks from the source's loot table. */
 public final class LootChances {
-	/** The items each table can yield. An empty Optional means any item. Tables are replaced on a data reload. */
+	/** Mixed into {@link LootTable} to cache per-table yields and relevant chance rules without locks or WeakHashMaps. */
+	public interface TableCache {
+		Optional<Set<Identifier>> sk$getYields();
+		void sk$setYields(Optional<Set<Identifier>> yields);
+		int sk$getChanceVersion();
+		Object sk$getRelevantChances();
+		void sk$setRelevantChances(int version, Object relevant);
+	}
+
+	record ChanceRuleEntry(Identifier id, Item item, ItemRule rule) {
+	}
+
+	static final class CompiledChances {
+		static final ChanceRuleEntry[] NONE = new ChanceRuleEntry[0];
+
+		final int version;
+		final Map<Identifier, ItemRule> byId;
+		final Reference2ObjectOpenHashMap<Item, ItemRule> byItem;
+		final ChanceRuleEntry[] entries;
+
+		private CompiledChances(int version, Map<Identifier, ItemRule> byId,
+				Reference2ObjectOpenHashMap<Item, ItemRule> byItem, ChanceRuleEntry[] entries) {
+			this.version = version;
+			this.byId = byId;
+			this.byItem = byItem;
+			this.entries = entries;
+		}
+
+		static CompiledChances build(int version, Map<Identifier, ItemRule> rules) {
+			Reference2ObjectOpenHashMap<Item, ItemRule> byItem = new Reference2ObjectOpenHashMap<>();
+			ChanceRuleEntry[] entries = new ChanceRuleEntry[rules.size()];
+			int i = 0;
+			for (Map.Entry<Identifier, ItemRule> entry : rules.entrySet()) {
+				Identifier id = entry.getKey();
+				ItemRule rule = entry.getValue();
+				Item item = BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+				if (item != null) byItem.put(item, rule);
+				entries[i++] = new ChanceRuleEntry(id, item, rule);
+			}
+			return new CompiledChances(version, rules, byItem, entries);
+		}
+	}
+
+	/** Fallback cache when mixins are not applied (such as unit tests). */
 	private static final Map<LootTable, Optional<Set<Identifier>>> YIELDS = Collections.synchronizedMap(new WeakHashMap<>());
 
 	private static final Identifier SMELT = Identifier.withDefaultNamespace("furnace_smelt");
 
+	private static final AtomicInteger RETRYING_DEPTH = new AtomicInteger();
 	private static final ThreadLocal<Boolean> RETRYING = ThreadLocal.withInitial(() -> false);
 
 	private LootChances() {
@@ -47,47 +94,180 @@ public final class LootChances {
 
 	/** True during an extra try, when costly structure searches must not run. */
 	public static boolean retrying() {
-		return RETRYING.get();
+		return RETRYING_DEPTH.get() > 0 && RETRYING.get();
 	}
 
 	/** Applies the chances to one finished roll of {@code table}. Returns the same list when nothing changes. */
 	public static List<ItemStack> apply(LootTable table, LootParams params, List<ItemStack> rolled, RandomSource random) {
-		Map<Identifier, ItemRule> rules = ItemManagerModule.lootChances();
-		if (rules.isEmpty()) return rolled;
-		return applyRules(rolled, rules, id -> mayYield(table, params, id), random::nextDouble, target -> {
+		CompiledChances compiled = ItemManagerModule.compiledLootChances();
+		if (compiled == null) return rolled;
+		ChanceRuleEntry[] relevant = relevantFor(table, params, compiled);
+		return applyCompiled(rolled, compiled, relevant, random::nextDouble, target -> {
+			RETRYING_DEPTH.incrementAndGet();
 			RETRYING.set(true);
 			try {
-				LootTable source = rules.get(target).chancePercent().isPresent()
+				LootTable source = compiled.byId.get(target).chancePercent().isPresent()
 						? TargetedLoot.select(table, params.getLevel().getServer().reloadableRegistries().lookup(), target) : table;
 				return source.getRandomItems(params, random);
 			} finally {
 				RETRYING.remove();
+				RETRYING_DEPTH.decrementAndGet();
 			}
 		});
 	}
 
 	static List<ItemStack> applyRules(List<ItemStack> rolled, Map<Identifier, ItemRule> rules,
 			Predicate<Identifier> eligible, DoubleSupplier random, Function<Identifier, List<ItemStack>> roll) {
-		Map<Identifier, Double> boosted = new HashMap<>();
-		Map<Identifier, Double> reductions = new HashMap<>();
-		rules.forEach((id, rule) -> {
+		CompiledChances compiled = CompiledChances.build(0, rules);
+		List<ChanceRuleEntry> matched = null;
+		for (ChanceRuleEntry entry : compiled.entries) {
+			if (eligible.test(entry.id)) {
+				if (matched == null) matched = new ArrayList<>(4);
+				matched.add(entry);
+			}
+		}
+		ChanceRuleEntry[] relevant = matched == null ? CompiledChances.NONE : matched.toArray(CompiledChances.NONE);
+		return applyCompiled(rolled, compiled, relevant, random, roll);
+	}
+
+	private static List<ItemStack> applyCompiled(List<ItemStack> rolled, CompiledChances compiled,
+			ChanceRuleEntry[] relevant, DoubleSupplier random, Function<Identifier, List<ItemStack>> roll) {
+		if (relevant.length == 0 && !containsAnyRuled(rolled, compiled.byItem)) return rolled;
+
+		Map<Identifier, Double> boosted = null;
+		Map<Identifier, Double> reductions = null;
+		for (ChanceRuleEntry entry : relevant) {
+			ItemRule rule = entry.rule;
 			if (rule.chancePercent().isPresent()) {
 				double percent = rule.chancePercent().getAsDouble();
-				if (percent > 0 && !eligible.test(id) && rolled.stream().noneMatch(stack -> id.equals(id(stack)))) return;
-				if (percent == 0 || random.getAsDouble() >= percent / 100) {
-					reductions.put(id, 0.0);
+				if (percent == 0.0 || random.getAsDouble() >= percent / 100.0) {
+					if (containsItem(rolled, entry.item, entry.id)) {
+						if (reductions == null) reductions = new HashMap<>(4);
+						reductions.put(entry.id, 0.0);
+					}
 				} else {
 					// Limit work when the current tool, biome or other conditions prevent a match.
+					if (boosted == null) boosted = new HashMap<>(4);
+					boosted.put(entry.id, 100.0);
+				}
+			} else if (rule.legacyChance() < 1.0) {
+				if (containsItem(rolled, entry.item, entry.id)) {
+					if (reductions == null) reductions = new HashMap<>(4);
+					reductions.put(entry.id, rule.legacyChance());
+				}
+			} else {
+				if (boosted == null) boosted = new HashMap<>(4);
+				boosted.put(entry.id, rule.legacyChance());
+			}
+		}
+		// Handle any rolled item whose rule was not predicted by static table yields (e.g. dynamic modifiers).
+		for (int i = 0, size = rolled.size(); i < size; i++) {
+			ItemStack stack = rolled.get(i);
+			if (stack.isEmpty()) continue;
+			Item item = stack.getItem();
+			ItemRule rule = compiled.byItem.get(item);
+			if (rule == null) continue;
+			Identifier id = id(stack);
+			if (alreadyListed(relevant, id)
+					|| (boosted != null && boosted.containsKey(id))
+					|| (reductions != null && reductions.containsKey(id))) continue;
+			if (rule.chancePercent().isPresent()) {
+				double percent = rule.chancePercent().getAsDouble();
+				if (percent == 0.0 || random.getAsDouble() >= percent / 100.0) {
+					if (reductions == null) reductions = new HashMap<>(4);
+					reductions.put(id, 0.0);
+				} else {
+					if (boosted == null) boosted = new HashMap<>(4);
 					boosted.put(id, 100.0);
 				}
-			} else if (rule.legacyChance() < 1) {
+			} else if (rule.legacyChance() < 1.0) {
+				if (reductions == null) reductions = new HashMap<>(4);
 				reductions.put(id, rule.legacyChance());
-			} else if (eligible.test(id)) {
-				boosted.put(id, rule.legacyChance());
 			}
-		});
-		List<ItemStack> result = boosted.isEmpty() ? rolled : retry(rolled, boosted, random, roll);
-		return reductions.isEmpty() ? result : reduce(result, reductions, random);
+		}
+		if (boosted == null && reductions == null) return rolled;
+		List<ItemStack> result = boosted == null ? rolled : retry(rolled, boosted, random, roll);
+		// A retry may have introduced a blocked/reduced item (even from another mod's drop modifier) or a missed percentage item.
+		if (boosted != null) {
+			for (ChanceRuleEntry entry : compiled.entries) {
+				if (reductions != null && reductions.containsKey(entry.id)) continue;
+				ItemRule rule = entry.rule;
+				if (rule.chancePercent().isPresent() && rule.chancePercent().getAsDouble() == 0.0) {
+					if (reductions == null) reductions = new HashMap<>(4);
+					reductions.put(entry.id, 0.0);
+				} else if (rule.legacyChance() < 1.0) {
+					if (reductions == null) reductions = new HashMap<>(4);
+					reductions.put(entry.id, rule.legacyChance());
+				}
+			}
+			for (ChanceRuleEntry entry : relevant) {
+				if ((reductions != null && reductions.containsKey(entry.id)) || boosted.containsKey(entry.id)) continue;
+				if (entry.rule.chancePercent().isPresent()) {
+					if (reductions == null) reductions = new HashMap<>(4);
+					reductions.put(entry.id, 0.0);
+				}
+			}
+		}
+		return reductions == null ? result : reduce(result, reductions, random);
+	}
+
+	private static boolean alreadyListed(ChanceRuleEntry[] relevant, Identifier id) {
+		for (ChanceRuleEntry entry : relevant) {
+			if (entry.id.equals(id)) return true;
+		}
+		return false;
+	}
+
+	private static boolean containsAnyRuled(List<ItemStack> rolled, Reference2ObjectOpenHashMap<Item, ItemRule> byItem) {
+		for (int i = 0, size = rolled.size(); i < size; i++) {
+			ItemStack stack = rolled.get(i);
+			if (!stack.isEmpty() && byItem.containsKey(stack.getItem())) return true;
+		}
+		return false;
+	}
+
+	private static boolean containsItem(List<ItemStack> rolled, Item item, Identifier id) {
+		for (int i = 0, size = rolled.size(); i < size; i++) {
+			ItemStack stack = rolled.get(i);
+			if (stack.isEmpty()) continue;
+			if (item != null ? stack.is(item) : id.equals(id(stack))) return true;
+		}
+		return false;
+	}
+
+	private static ChanceRuleEntry[] relevantFor(LootTable table, LootParams params, CompiledChances compiled) {
+		if (table instanceof TableCache cache) {
+			if (cache.sk$getChanceVersion() == compiled.version) {
+				return (ChanceRuleEntry[]) cache.sk$getRelevantChances();
+			}
+			Optional<Set<Identifier>> yields = cache.sk$getYields();
+			if (yields == null) {
+				yields = yields(table, params.getLevel());
+				cache.sk$setYields(yields);
+			}
+			ChanceRuleEntry[] relevant = filterRelevant(yields, compiled.entries);
+			cache.sk$setRelevantChances(compiled.version, relevant);
+			return relevant;
+		}
+		Optional<Set<Identifier>> yields = YIELDS.get(table);
+		if (yields == null) {
+			yields = yields(table, params.getLevel());
+			YIELDS.put(table, yields);
+		}
+		return filterRelevant(yields, compiled.entries);
+	}
+
+	private static ChanceRuleEntry[] filterRelevant(Optional<Set<Identifier>> yields, ChanceRuleEntry[] entries) {
+		if (yields.isEmpty()) return entries;
+		Set<Identifier> set = yields.get();
+		List<ChanceRuleEntry> matched = null;
+		for (ChanceRuleEntry entry : entries) {
+			if (set.contains(entry.id)) {
+				if (matched == null) matched = new ArrayList<>(4);
+				matched.add(entry);
+			}
+		}
+		return matched == null ? CompiledChances.NONE : matched.toArray(CompiledChances.NONE);
 	}
 
 	/**
@@ -96,18 +276,19 @@ public final class LootChances {
 	 */
 	static List<ItemStack> retry(List<ItemStack> rolled, Map<Identifier, Double> boosted, DoubleSupplier random, Function<Identifier, List<ItemStack>> roll) {
 		List<ItemStack> result = rolled;
-		Set<Identifier> found = present(result, boosted.keySet());
+		Set<Identifier> found = presentMutable(result, boosted.keySet());
 		Map<Identifier, Long> tries = new LinkedHashMap<>();
-		boosted.forEach((id, chance) -> {
-			if (found.contains(id)) return;
-			long remaining = LootScaling.scaledCount(1, chance, random) - 1;
+		for (Map.Entry<Identifier, Double> entry : boosted.entrySet()) {
+			Identifier id = entry.getKey();
+			if (found.contains(id)) continue;
+			long remaining = LootScaling.scaledCount(1, entry.getValue(), random) - 1;
 			if (remaining > 0) tries.put(id, remaining);
-		});
+		}
 		while (!tries.isEmpty()) {
 			// A targeted roll can exclude other entries. Charge only the requested item.
 			Identifier target = tries.keySet().iterator().next();
 			List<ItemStack> candidate = roll.apply(target);
-			Set<Identifier> seen = present(candidate, boosted.keySet());
+			Set<Identifier> seen = presentMutable(candidate, boosted.keySet());
 			boolean keepsPrevious = seen.containsAll(found);
 			seen.retainAll(tries.keySet());
 			long remaining = tries.remove(target) - 1;
@@ -129,37 +310,54 @@ public final class LootChances {
 
 	/** Removes each item whose chance is below 1 from the matching share of rolls. */
 	static List<ItemStack> reduce(List<ItemStack> rolled, Map<Identifier, Double> chances, DoubleSupplier random) {
-		Set<Identifier> removed = new HashSet<>();
-		for (Identifier id : present(rolled, chances.keySet())) {
+		Set<Identifier> present = present(rolled, chances.keySet());
+		if (present.isEmpty()) return rolled;
+		Set<Identifier> removed = null;
+		for (Identifier id : present) {
 			double chance = chances.get(id);
-			if (chance < 1 && random.getAsDouble() >= chance) removed.add(id);
+			if (chance < 1 && random.getAsDouble() >= chance) {
+				if (removed == null) removed = new HashSet<>(4);
+				removed.add(id);
+			}
 		}
-		if (removed.isEmpty()) return rolled;
-		List<ItemStack> kept = new ArrayList<>(rolled);
-		kept.removeIf(stack -> removed.contains(id(stack)) && !LootScaling.carriesContents(stack));
+		if (removed == null) return rolled;
+		List<ItemStack> kept = new ArrayList<>(rolled.size());
+		for (int i = 0, size = rolled.size(); i < size; i++) {
+			ItemStack stack = rolled.get(i);
+			if (!removed.contains(id(stack)) || LootScaling.carriesContents(stack)) kept.add(stack);
+		}
 		return kept;
 	}
 
-	private static Set<Identifier> present(List<ItemStack> stacks, Set<Identifier> wanted) {
-		Set<Identifier> present = new HashSet<>();
-		for (ItemStack stack : stacks) {
-			if (!stack.isEmpty() && wanted.contains(id(stack))) present.add(id(stack));
+	private static Set<Identifier> presentMutable(List<ItemStack> stacks, Set<Identifier> wanted) {
+		Set<Identifier> present = new HashSet<>(4);
+		for (int i = 0, size = stacks.size(); i < size; i++) {
+			ItemStack stack = stacks.get(i);
+			if (!stack.isEmpty()) {
+				Identifier id = id(stack);
+				if (wanted.contains(id)) present.add(id);
+			}
 		}
 		return present;
 	}
 
-	private static Identifier id(ItemStack stack) {
-		return BuiltInRegistries.ITEM.getKey(stack.getItem());
+	private static Set<Identifier> present(List<ItemStack> stacks, Set<Identifier> wanted) {
+		Set<Identifier> present = null;
+		for (int i = 0, size = stacks.size(); i < size; i++) {
+			ItemStack stack = stacks.get(i);
+			if (!stack.isEmpty()) {
+				Identifier id = id(stack);
+				if (wanted.contains(id)) {
+					if (present == null) present = new HashSet<>(4);
+					present.add(id);
+				}
+			}
+		}
+		return present == null ? Collections.emptySet() : present;
 	}
 
-	/** Keeps tables that can never yield the item, such as stone's for flint, from rolling again for nothing. */
-	private static boolean mayYield(LootTable table, LootParams params, Identifier item) {
-		Optional<Set<Identifier>> yields = YIELDS.get(table);
-		if (yields == null) {
-			yields = yields(table, params.getLevel());
-			YIELDS.put(table, yields);
-		}
-		return yields.isEmpty() || yields.get().contains(item);
+	private static Identifier id(ItemStack stack) {
+		return BuiltInRegistries.ITEM.getKey(stack.getItem());
 	}
 
 	/** Collects every item, item tag and nested table the table names. May include items it cannot yield, never the reverse. */

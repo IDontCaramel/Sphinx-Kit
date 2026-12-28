@@ -9,6 +9,7 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -19,7 +20,7 @@ abstract class LivingEntityMixin {
 	/** A cursed player does not heal. Peaceful regeneration alone would cancel out the burning. */
 	@Inject(method = {"heal", "healNaturally"}, at = @At("HEAD"), cancellable = true)
 	private void sk$denyCursedHealing(float amount, CallbackInfo ci) {
-		if (SoulbookModule.isEnabled() && (Object) this instanceof ServerPlayer player
+		if (SoulCurses.hasActiveCurses() && SoulbookModule.isEnabled() && (Object) this instanceof ServerPlayer player
 				&& SoulCurses.get(player.level().getServer()).isCursed(player.getUUID())) ci.cancel();
 	}
 
@@ -29,7 +30,9 @@ abstract class LivingEntityMixin {
 	 */
 	@Inject(method = "take", at = @At("TAIL"))
 	private void sk$emptyTakenSoulbook(Entity entity, int count, CallbackInfo ci) {
-		if ((Object) this instanceof Player || !(entity instanceof ItemEntity item) || item.level().isClientSide()) return;
-		if (Soulbooks.recordedId(item.getItem()).isPresent() && count >= item.getItem().getCount()) item.setItem(ItemStack.EMPTY);
+		if (!SoulbookModule.isEnabled() || (Object) this instanceof Player || !(entity instanceof ItemEntity item)
+				|| item.level().isClientSide()) return;
+		ItemStack stack = item.getItem();
+		if (stack.is(Items.WRITTEN_BOOK) && Soulbooks.hasRecordedId(stack) && count >= stack.getCount()) item.setItem(ItemStack.EMPTY);
 	}
 }

@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class ServerPlayerMixin {
 	@WrapOperation(method = "handleExtraItemsCreatedOnUse", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Inventory;add(Lnet/minecraft/world/item/ItemStack;)Z"))
 	private boolean sk$deliver(Inventory inventory, ItemStack stack, Operation<Boolean> original) {
+		if (!ItemLimits.applies(inventory.player)) return original.call(inventory, stack);
 		return ItemLimits.deliver(inventory.player, stack, part -> original.call(inventory, part));
 	}
 }

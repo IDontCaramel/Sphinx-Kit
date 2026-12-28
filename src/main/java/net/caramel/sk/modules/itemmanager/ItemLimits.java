@@ -1,5 +1,7 @@
 package net.caramel.sk.modules.itemmanager;
 
+import it.unimi.dsi.fastutil.objects.Reference2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ReferenceOpenHashSet;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,13 +27,13 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemInstance;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ItemStackTemplate;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.BundleContents;
 import net.minecraft.world.item.component.ItemContainerContents;
 
 import java.util.ArrayList;
-import java.util.IdentityHashMap;
+import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 import java.util.OptionalInt;
 import java.util.function.Predicate;
 
@@ -52,22 +54,163 @@ public final class ItemLimits {
 		STORAGE
 	}
 
-	private static ItemManagerSettings cachedFor;
-	private static Map<Item, Integer> cachedCaps = Map.of();
+	/** Dense index of capped items plus prototype container flags in one O(1) lookup per item. */
+	static final class CapTable {
+		private static final int CAP_MASK = 0x1FFFFFFF;
+		private static final int FLAG_BUNDLE = 1 << 29;
+		private static final int FLAG_BOX = 1 << 30;
+		static final CapTable EMPTY = new CapTable(new Reference2IntOpenHashMap<>(), new Item[0], new int[0], false, false);
 
-	private ItemLimits() {
+		/** Encodes {@code (capIndex + 1)} in low 29 bits and prototype container flags in bits 29..30. 0 = ordinary item. */
+		private final Reference2IntOpenHashMap<Item> infoByItem;
+		final Item[] items;
+		final int[] limits;
+		final boolean anyNonEmptyBundle;
+		final boolean anyNonEmptyBox;
+
+		private CapTable(Reference2IntOpenHashMap<Item> infoByItem, Item[] items, int[] limits,
+				boolean anyNonEmptyBundle, boolean anyNonEmptyBox) {
+			this.infoByItem = infoByItem;
+			this.infoByItem.defaultReturnValue(0);
+			this.items = items;
+			this.limits = limits;
+			this.anyNonEmptyBundle = anyNonEmptyBundle;
+			this.anyNonEmptyBox = anyNonEmptyBox;
+		}
+
+		static CapTable build(ItemManagerSettings settings) {
+			return build(settings, prototypes());
+		}
+
+		static CapTable build(ItemManagerSettings settings, ContainerPrototypes proto) {
+			if (!settings.hasLimits()) return EMPTY;
+			Reference2IntOpenHashMap<Item> info = new Reference2IntOpenHashMap<>();
+			info.defaultReturnValue(0);
+			List<Item> itemList = new ArrayList<>();
+			int[] limitBuf = new int[settings.rules().size()];
+			int count = 0;
+			for (var entry : settings.rules().entrySet()) {
+				OptionalInt limit = entry.getValue().limit();
+				if (limit.isEmpty()) continue;
+				Item item = BuiltInRegistries.ITEM.getOptional(entry.getKey()).orElse(null);
+				if (item == null) continue;
+				int cap = limit.getAsInt();
+				int flags = count + 1;
+				if (proto.bundles.contains(item)) flags |= FLAG_BUNDLE;
+				if (proto.boxes.contains(item)) flags |= FLAG_BOX;
+				info.put(item, flags);
+				itemList.add(item);
+				limitBuf[count++] = cap;
+			}
+			if (count == 0) return EMPTY;
+			for (Item item : proto.bundles) {
+				info.put(item, info.getInt(item) | FLAG_BUNDLE);
+			}
+			for (Item item : proto.boxes) {
+				info.put(item, info.getInt(item) | FLAG_BOX);
+			}
+			return new CapTable(info, itemList.toArray(new Item[0]), Arrays.copyOf(limitBuf, count),
+					proto.anyNonEmptyBundle, proto.anyNonEmptyBox);
+		}
+
+		boolean isEmpty() {
+			return items.length == 0;
+		}
+
+		int size() {
+			return items.length;
+		}
+
+		int infoOf(Item item) {
+			return infoByItem.getInt(item);
+		}
+
+		int indexOf(Item item) {
+			return (infoByItem.getInt(item) & CAP_MASK) - 1;
+		}
+
+		static int capIndex(int info) {
+			return (info & CAP_MASK) - 1;
+		}
+
+		static boolean isBundleProto(int info) {
+			return (info & FLAG_BUNDLE) != 0;
+		}
+
+		static boolean isBoxProto(int info) {
+			return (info & FLAG_BOX) != 0;
+		}
+
+		int limitAt(int idx) {
+			return limits[idx];
+		}
+
+		Item itemAt(int idx) {
+			return items[idx];
+		}
 	}
 
-	/** The capped items of the active settings, resolved against the item registry. Server thread only. */
-	static Map<Item, Integer> caps(ItemManagerSettings settings) {
-		if (settings != cachedFor) {
-			Map<Item, Integer> caps = new IdentityHashMap<>();
-			settings.rules().forEach((id, rule) -> rule.limit().ifPresent(limit ->
-					BuiltInRegistries.ITEM.getOptional(id).ifPresent(item -> caps.put(item, limit))));
-			cachedCaps = caps;
-			cachedFor = settings;
+	/** Items whose default prototype carries bundle or container components, built once item components are bound. */
+	static final class ContainerPrototypes {
+		static final ContainerPrototypes EMPTY = new ContainerPrototypes(new ReferenceOpenHashSet<>(), new ReferenceOpenHashSet<>(), false, false);
+
+		final ReferenceOpenHashSet<Item> bundles;
+		final ReferenceOpenHashSet<Item> boxes;
+		final boolean anyNonEmptyBundle;
+		final boolean anyNonEmptyBox;
+
+		private ContainerPrototypes(ReferenceOpenHashSet<Item> bundles, ReferenceOpenHashSet<Item> boxes,
+				boolean anyNonEmptyBundle, boolean anyNonEmptyBox) {
+			this.bundles = bundles;
+			this.boxes = boxes;
+			this.anyNonEmptyBundle = anyNonEmptyBundle;
+			this.anyNonEmptyBox = anyNonEmptyBox;
 		}
-		return cachedCaps;
+
+		static ContainerPrototypes tryBuild() {
+			// Mod init runs before ReloadableServerResources binds item components; SERVER_STARTED refreshes once bound.
+			try {
+				Items.AIR.components();
+			} catch (NullPointerException notBoundYet) {
+				return EMPTY;
+			}
+			ReferenceOpenHashSet<Item> bundles = new ReferenceOpenHashSet<>();
+			ReferenceOpenHashSet<Item> boxes = new ReferenceOpenHashSet<>();
+			boolean nonEmptyBundle = false;
+			boolean nonEmptyBox = false;
+			for (Item item : BuiltInRegistries.ITEM) {
+				var proto = item.components();
+				BundleContents b = proto.get(DataComponents.BUNDLE_CONTENTS);
+				if (b != null) {
+					bundles.add(item);
+					if (!b.isEmpty()) nonEmptyBundle = true;
+				}
+				ItemContainerContents c = proto.get(DataComponents.CONTAINER);
+				if (c != null) {
+					boxes.add(item);
+					if (c.size() > 0) nonEmptyBox = true;
+				}
+			}
+			return new ContainerPrototypes(bundles, boxes, nonEmptyBundle, nonEmptyBox);
+		}
+	}
+
+	private static volatile ContainerPrototypes prototypes;
+
+	static ContainerPrototypes prototypes() {
+		ContainerPrototypes current = prototypes;
+		if (current != null) return current;
+		current = ContainerPrototypes.tryBuild();
+		if (current != ContainerPrototypes.EMPTY) prototypes = current;
+		return current;
+	}
+
+	static void refreshPrototypes() {
+		ContainerPrototypes built = ContainerPrototypes.tryBuild();
+		if (built != ContainerPrototypes.EMPTY) prototypes = built;
+	}
+
+	private ItemLimits() {
 	}
 
 	/** True when caps apply to this player: Item Manager is on, some item is capped and the player is in survival or adventure. */
@@ -78,32 +221,249 @@ public final class ItemLimits {
 
 	// --- Counting -------------------------------------------------------------------------------
 
-	/** Adds the capped items in {@code units} copies of {@code stack}, including counted container contents. */
-	static void addContents(ItemInstance stack, long units, Map<Item, Integer> caps, ItemManagerSettings settings, Map<Item, Long> into) {
-		if (stack.count() <= 0 || units == 0) return;
-		Item item = stack.typeHolder().value();
-		long each = units * stack.count();
-		if (caps.containsKey(item)) into.merge(item, each, Long::sum);
-		// Stored stacks are read in place: copying every stack in every box made counting ten times slower.
-		if (settings.countBundles()) {
+	/** Adds capped items in {@code units} copies of {@code stack} into the dense array {@code into}. */
+	static void countInto(ItemStack stack, long units, CapTable caps, ItemManagerSettings settings, long[] into) {
+		int count = stack.getCount();
+		if (count <= 0 || units == 0) return;
+		long each = units * count;
+		int idx = caps.indexOf(stack.getItem());
+		if (idx >= 0) into[idx] += each;
+		if (settings.countBundles() && (caps.anyNonEmptyBundle || stack.hasNonDefault(DataComponents.BUNDLE_CONTENTS))) {
 			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
-			if (bundle != null) {
-				for (ItemStackTemplate inner : bundle.items()) addContents(inner, each, caps, settings, into);
+			if (bundle != null && !bundle.isEmpty()) {
+				List<ItemStackTemplate> items = bundle.items();
+				for (int i = 0, n = items.size(); i < n; i++) countInto(items.get(i), each, caps, settings, into);
 			}
 		}
-		if (settings.countShulkers()) {
+		if (settings.countShulkers() && (caps.anyNonEmptyBox || stack.hasNonDefault(DataComponents.CONTAINER))) {
 			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
-			if (container != null) {
-				for (ItemStackTemplate inner : container.nonEmptyItems()) addContents(inner, each, caps, settings, into);
+			if (container != null && container.size() > 0) {
+				for (ItemStackTemplate inner : container.nonEmptyItems()) countInto(inner, each, caps, settings, into);
 			}
 		}
 	}
 
-	/** Capped items in one item of {@code stack}: itself and its counted contents. */
-	static Map<Item, Long> perUnit(ItemStack stack, Map<Item, Integer> caps, ItemManagerSettings settings) {
-		Map<Item, Long> contents = new IdentityHashMap<>();
-		addContents(stack.copyWithCount(1), 1, caps, settings, contents);
-		return contents;
+	/**
+	 * Single-pass helper for {@link ClickGuard}: counts capped items in {@code stack} into {@code into} and
+	 * returns whether {@code stack} must be copied to detect in-place gains.
+	 */
+	static boolean countAndCheckSnapshot(ItemStack stack, CapTable caps, ItemManagerSettings settings, long[] into) {
+		int count = stack.getCount();
+		if (count <= 0) return false;
+		int info = caps.infoOf(stack.getItem());
+		int idx = CapTable.capIndex(info);
+		boolean snapshot = idx >= 0;
+		if (snapshot) into[idx] += count;
+		if (settings.countBundles()) {
+			if (stack.hasNonDefault(DataComponents.BUNDLE_CONTENTS)) {
+				snapshot = true;
+				BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+				if (bundle != null && !bundle.isEmpty()) {
+					List<ItemStackTemplate> items = bundle.items();
+					for (int i = 0, n = items.size(); i < n; i++) countInto(items.get(i), count, caps, settings, into);
+				}
+			} else if (CapTable.isBundleProto(info)) {
+				snapshot = true;
+				if (caps.anyNonEmptyBundle) {
+					BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+					if (bundle != null && !bundle.isEmpty()) {
+						List<ItemStackTemplate> items = bundle.items();
+						for (int i = 0, n = items.size(); i < n; i++) countInto(items.get(i), count, caps, settings, into);
+					}
+				}
+			}
+		}
+		if (settings.countShulkers()) {
+			if (stack.hasNonDefault(DataComponents.CONTAINER)) {
+				snapshot = true;
+				ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+				if (container != null && container.size() > 0) {
+					for (ItemStackTemplate inner : container.nonEmptyItems()) countInto(inner, count, caps, settings, into);
+				}
+			} else if (CapTable.isBoxProto(info)) {
+				snapshot = true;
+				if (caps.anyNonEmptyBox) {
+					ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+					if (container != null && container.size() > 0) {
+						for (ItemStackTemplate inner : container.nonEmptyItems()) countInto(inner, count, caps, settings, into);
+					}
+				}
+			}
+		}
+		return snapshot;
+	}
+
+	/** Adds capped items in {@code units} copies of {@code stack} into the dense array {@code into}. */
+	static void countInto(ItemInstance stack, long units, CapTable caps, ItemManagerSettings settings, long[] into) {
+		int count = stack.count();
+		if (count <= 0 || units == 0) return;
+		long each = units * count;
+		int idx = caps.indexOf(stack.typeHolder().value());
+		if (idx >= 0) into[idx] += each;
+		if (settings.countBundles()) {
+			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+			if (bundle != null && !bundle.isEmpty()) {
+				List<ItemStackTemplate> items = bundle.items();
+				for (int i = 0, n = items.size(); i < n; i++) countInto(items.get(i), each, caps, settings, into);
+			}
+		}
+		if (settings.countShulkers()) {
+			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+			if (container != null && container.size() > 0) {
+				for (ItemStackTemplate inner : container.nonEmptyItems()) countInto(inner, each, caps, settings, into);
+			}
+		}
+	}
+
+	/** Counts capped items in a single unit of {@code stack} without copying the stack. Returns true if any capped item was found. */
+	static boolean countOneUnit(ItemStack stack, CapTable caps, ItemManagerSettings settings, long[] into) {
+		if (stack.isEmpty()) return false;
+		boolean found = false;
+		int idx = caps.indexOf(stack.getItem());
+		if (idx >= 0) {
+			into[idx] += 1L;
+			found = true;
+		}
+		if (settings.countBundles()) {
+			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+			if (bundle != null && !bundle.isEmpty()) {
+				for (ItemStackTemplate inner : bundle.items()) countInto(inner, 1L, caps, settings, into);
+				for (long v : into) if (v > 0) { found = true; break; }
+			}
+		}
+		if (settings.countShulkers()) {
+			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+			if (container != null && !container.equals(ItemContainerContents.EMPTY)) {
+				for (ItemStackTemplate inner : container.nonEmptyItems()) countInto(inner, 1L, caps, settings, into);
+				if (!found) for (long v : into) if (v > 0) { found = true; break; }
+			}
+		}
+		return found;
+	}
+
+	/** Counts how many of {@code item} exist in one unit of {@code stack}, including counted containers. */
+	static long countItemPerUnit(ItemStack stack, Item item, ItemManagerSettings settings) {
+		if (stack.isEmpty()) return 0L;
+		long total = stack.is(item) ? 1L : 0L;
+		if (settings.countBundles()) {
+			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+			if (bundle != null && !bundle.isEmpty()) {
+				for (ItemStackTemplate inner : bundle.items()) total += countItem(inner, 1L, item, settings);
+			}
+		}
+		if (settings.countShulkers()) {
+			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+			if (container != null && !container.equals(ItemContainerContents.EMPTY)) {
+				for (ItemStackTemplate inner : container.nonEmptyItems()) total += countItem(inner, 1L, item, settings);
+			}
+		}
+		return total;
+	}
+
+	private static long countItem(ItemInstance stack, long units, Item item, ItemManagerSettings settings) {
+		int count = stack.count();
+		if (count <= 0 || units == 0) return 0L;
+		long each = units * count;
+		long total = stack.typeHolder().value() == item ? each : 0L;
+		if (settings.countBundles()) {
+			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+			if (bundle != null && !bundle.isEmpty()) {
+				for (ItemStackTemplate inner : bundle.items()) total += countItem(inner, each, item, settings);
+			}
+		}
+		if (settings.countShulkers()) {
+			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+			if (container != null && !container.equals(ItemContainerContents.EMPTY)) {
+				for (ItemStackTemplate inner : container.nonEmptyItems()) total += countItem(inner, each, item, settings);
+			}
+		}
+		return total;
+	}
+
+	/** True when {@code stack} or any counted container inside it holds at least one capped item. */
+	static boolean containsAnyCapped(ItemStack stack, CapTable caps, ItemManagerSettings settings) {
+		if (stack.isEmpty()) return false;
+		if (caps.indexOf(stack.getItem()) >= 0) return true;
+		ContainerPrototypes proto = prototypes();
+		if (settings.countBundles() && (proto.anyNonEmptyBundle || stack.hasNonDefault(DataComponents.BUNDLE_CONTENTS))) {
+			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+			if (bundle != null && !bundle.isEmpty()) {
+				for (ItemStackTemplate inner : bundle.items()) {
+					if (containsAnyCapped(inner, caps, settings)) return true;
+				}
+			}
+		}
+		if (settings.countShulkers() && (proto.anyNonEmptyBox || stack.hasNonDefault(DataComponents.CONTAINER))) {
+			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+			if (container != null && !container.equals(ItemContainerContents.EMPTY)) {
+				for (ItemStackTemplate inner : container.nonEmptyItems()) {
+					if (containsAnyCapped(inner, caps, settings)) return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** True when {@code stack} or any counted container inside it holds at least one capped item. */
+	static boolean containsAnyCapped(ItemInstance stack, CapTable caps, ItemManagerSettings settings) {
+		if (stack.count() <= 0) return false;
+		if (caps.indexOf(stack.typeHolder().value()) >= 0) return true;
+		if (settings.countBundles()) {
+			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+			if (bundle != null && !bundle.isEmpty()) {
+				for (ItemStackTemplate inner : bundle.items()) {
+					if (containsAnyCapped(inner, caps, settings)) return true;
+				}
+			}
+		}
+		if (settings.countShulkers()) {
+			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+			if (container != null && !container.equals(ItemContainerContents.EMPTY)) {
+				for (ItemStackTemplate inner : container.nonEmptyItems()) {
+					if (containsAnyCapped(inner, caps, settings)) return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/** True when an uncounted bundle or shulker box could release hidden capped items when interacted with. */
+	static boolean mayGainFromUncountedContainer(ItemStack stack, ItemManagerSettings settings) {
+		if (stack.isEmpty()) return false;
+		ContainerPrototypes proto = prototypes();
+		if (!settings.countBundles() && (proto.anyNonEmptyBundle || stack.hasNonDefault(DataComponents.BUNDLE_CONTENTS))) {
+			BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+			if (bundle != null && !bundle.isEmpty()) return true;
+		}
+		if (!settings.countShulkers() && (proto.anyNonEmptyBox || stack.hasNonDefault(DataComponents.CONTAINER))) {
+			ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+			if (container != null && !container.equals(ItemContainerContents.EMPTY)) return true;
+		}
+		return false;
+	}
+
+	/** Counts every capped item across the player's cursor, inventory and personal slots into {@code into}. */
+	static void countHeld(Player player, AbstractContainerMenu menu, CapTable caps, ItemManagerSettings settings, long[] into) {
+		countInto(menu.getCarried(), 1L, caps, settings, into);
+		Inventory inventory = player.getInventory();
+		for (int i = 0, size = inventory.getContainerSize(); i < size; i++) {
+			countInto(inventory.getItem(i), 1L, caps, settings, into);
+		}
+		countPersonalSlots(player.inventoryMenu, player, caps, settings, into);
+		if (menu != player.inventoryMenu && isPersonal(menu)) {
+			countPersonalSlots(menu, player, caps, settings, into);
+		}
+	}
+
+	private static void countPersonalSlots(AbstractContainerMenu menu, Player player, CapTable caps,
+			ItemManagerSettings settings, long[] into) {
+		Inventory inventory = player.getInventory();
+		for (int i = 0, size = menu.slots.size(); i < size; i++) {
+			Slot slot = menu.slots.get(i);
+			if (slot.container != inventory && kind(menu, slot, player) == SlotKind.HELD) {
+				countInto(slot.getItem(), 1L, caps, settings, into);
+			}
+		}
 	}
 
 	static SlotKind kind(AbstractContainerMenu menu, Slot slot, Player player) {
@@ -116,49 +476,11 @@ public final class ItemLimits {
 	}
 
 	/** Workstation menus whose input slots belong to the player and return to them when closed. */
-	private static boolean isPersonal(AbstractContainerMenu menu) {
+	static boolean isPersonal(AbstractContainerMenu menu) {
 		return menu instanceof InventoryMenu || menu instanceof CraftingMenu || menu instanceof ItemCombinerMenu
 				|| menu instanceof EnchantmentMenu || menu instanceof GrindstoneMenu || menu instanceof StonecutterMenu
 				|| menu instanceof LoomMenu || menu instanceof CartographyTableMenu || menu instanceof MerchantMenu
 				|| menu instanceof BeaconMenu;
-	}
-
-	/** Every counted location, in a fixed order: the cursor, the inventory, then personal menu slots. */
-	static List<Location> locations(Player player) {
-		List<Location> locations = new ArrayList<>(64);
-		AbstractContainerMenu menu = player.containerMenu;
-		locations.add(new Location(menu::getCarried, menu::setCarried));
-		Inventory inventory = player.getInventory();
-		for (int i = 0; i < inventory.getContainerSize(); i++) {
-			int slot = i;
-			locations.add(new Location(() -> inventory.getItem(slot), stack -> inventory.setItem(slot, stack)));
-		}
-		addPersonalSlots(player.inventoryMenu, player, locations);
-		if (menu != player.inventoryMenu) addPersonalSlots(menu, player, locations);
-		return locations;
-	}
-
-	private static void addPersonalSlots(AbstractContainerMenu menu, Player player, List<Location> into) {
-		for (Slot slot : menu.slots) {
-			if (kind(menu, slot, player) == SlotKind.HELD) into.add(new Location(slot::getItem, slot::set));
-		}
-	}
-
-	static Map<Item, Long> held(List<Location> locations, Map<Item, Integer> caps, ItemManagerSettings settings) {
-		Map<Item, Long> counts = new IdentityHashMap<>();
-		for (Location location : locations) addContents(location.get(), 1, caps, settings, counts);
-		return counts;
-	}
-
-	/** A counted place that holds one stack. */
-	record Location(java.util.function.Supplier<ItemStack> getter, java.util.function.Consumer<ItemStack> setter) {
-		ItemStack get() {
-			return getter.get();
-		}
-
-		void set(ItemStack stack) {
-			setter.accept(stack);
-		}
 	}
 
 	// --- Allowance ------------------------------------------------------------------------------
@@ -167,17 +489,17 @@ public final class ItemLimits {
 	public static OptionalInt allowedUnits(ServerPlayer player, ItemStack offer) {
 		if (offer.isEmpty() || !applies(player)) return OptionalInt.empty();
 		ItemManagerSettings settings = ItemManagerModule.settings();
-		Map<Item, Integer> caps = caps(settings);
+		CapTable caps = ItemManagerModule.capTable();
 		if ((!settings.countBundles() || !offer.has(DataComponents.BUNDLE_CONTENTS))
 				&& (!settings.countShulkers() || !offer.has(DataComponents.CONTAINER))) {
-			Item item = offer.getItem();
-			Integer cap = caps.get(item);
-			if (cap == null) return OptionalInt.empty();
-			return OptionalInt.of(Math.min(offer.getCount(), room(player, item, cap, settings)));
+			int idx = caps.indexOf(offer.getItem());
+			if (idx < 0) return OptionalInt.empty();
+			return OptionalInt.of(Math.min(offer.getCount(), room(player, offer.getItem(), caps.limitAt(idx), settings)));
 		}
-		Map<Item, Long> perUnit = perUnit(offer, caps, settings);
-		if (perUnit.isEmpty()) return OptionalInt.empty();
-		Map<Item, Long> held = held(locations(player), caps, settings);
+		long[] perUnit = new long[caps.size()];
+		if (!countOneUnit(offer, caps, settings, perUnit)) return OptionalInt.empty();
+		long[] held = new long[caps.size()];
+		countHeld(player, player.containerMenu, caps, settings, held);
 		return OptionalInt.of(allowedUnits(offer.getCount(), perUnit, held, caps));
 	}
 
@@ -185,10 +507,10 @@ public final class ItemLimits {
 	private static int room(Player player, Item item, int cap, ItemManagerSettings settings) {
 		if (cap == 0) return 0;
 		AbstractContainerMenu menu = player.containerMenu;
-		int left = remaining(menu.getCarried(), item, cap, settings);
+		int left = remainingStack(menu.getCarried(), item, cap, settings);
 		Inventory inventory = player.getInventory();
-		for (int i = 0; left > 0 && i < inventory.getContainerSize(); i++) {
-			left = remaining(inventory.getItem(i), item, left, settings);
+		for (int i = 0, size = inventory.getContainerSize(); left > 0 && i < size; i++) {
+			left = remainingStack(inventory.getItem(i), item, left, settings);
 		}
 		if (left > 0) left = personalRoom(player.inventoryMenu, player, item, left, settings);
 		if (left > 0 && menu != player.inventoryMenu && isPersonal(menu)) {
@@ -198,13 +520,44 @@ public final class ItemLimits {
 	}
 
 	private static int personalRoom(AbstractContainerMenu menu, Player player, Item item, int left, ItemManagerSettings settings) {
-		for (Slot slot : menu.slots) {
-			if (kind(menu, slot, player) == SlotKind.HELD) {
-				left = remaining(slot.getItem(), item, left, settings);
+		Inventory inventory = player.getInventory();
+		for (int i = 0, size = menu.slots.size(); i < size; i++) {
+			Slot slot = menu.slots.get(i);
+			if (slot.container != inventory && kind(menu, slot, player) == SlotKind.HELD) {
+				left = remainingStack(slot.getItem(), item, left, settings);
 				if (left == 0) break;
 			}
 		}
 		return left;
+	}
+
+	private static int remainingStack(ItemStack stack, Item item, int left, ItemManagerSettings settings) {
+		int count = stack.getCount();
+		if (count <= 0) return left;
+		if (stack.getItem() == item) {
+			left -= count;
+			if (left <= 0) return 0;
+		}
+		ContainerPrototypes proto = prototypes();
+		BundleContents bundle = settings.countBundles() && (proto.anyNonEmptyBundle || stack.hasNonDefault(DataComponents.BUNDLE_CONTENTS))
+				? stack.get(DataComponents.BUNDLE_CONTENTS) : null;
+		ItemContainerContents box = settings.countShulkers() && (proto.anyNonEmptyBox || stack.hasNonDefault(DataComponents.CONTAINER))
+				? stack.get(DataComponents.CONTAINER) : null;
+		if (bundle == null && box == null) return left;
+		int room = left;
+		if (bundle != null && !bundle.isEmpty()) {
+			for (ItemStackTemplate inner : bundle.items()) {
+				room = remaining(inner, item, room, settings);
+				if (room == 0) return 0;
+			}
+		}
+		if (box != null && !box.equals(ItemContainerContents.EMPTY)) {
+			for (ItemStackTemplate inner : box.nonEmptyItems()) {
+				room = remaining(inner, item, room, settings);
+				if (room == 0) return 0;
+			}
+		}
+		return (int) Math.max(0L, left - (long) count * (left - room));
 	}
 
 	static int remaining(ItemInstance stack, Item item, int left, ItemManagerSettings settings) {
@@ -219,13 +572,13 @@ public final class ItemLimits {
 		if (bundle == null && box == null) return left;
 		// Count one copy of the contents, then account for stacked containers without overflowing.
 		int room = left;
-		if (bundle != null) {
+		if (bundle != null && !bundle.isEmpty()) {
 			for (ItemStackTemplate inner : bundle.items()) {
 				room = remaining(inner, item, room, settings);
 				if (room == 0) return 0;
 			}
 		}
-		if (box != null) {
+		if (box != null && !box.equals(ItemContainerContents.EMPTY)) {
 			for (ItemStackTemplate inner : box.nonEmptyItems()) {
 				room = remaining(inner, item, room, settings);
 				if (room == 0) return 0;
@@ -235,11 +588,12 @@ public final class ItemLimits {
 	}
 
 	/** The largest number of units, up to {@code offered}, whose contents keep every capped item within its cap. */
-	static int allowedUnits(int offered, Map<Item, Long> perUnit, Map<Item, Long> held, Map<Item, Integer> caps) {
+	static int allowedUnits(int offered, long[] perUnit, long[] held, CapTable caps) {
 		long units = offered;
-		for (Map.Entry<Item, Long> entry : perUnit.entrySet()) {
-			long room = Math.max(0, caps.get(entry.getKey()) - held.getOrDefault(entry.getKey(), 0L));
-			units = Math.min(units, room / entry.getValue());
+		for (int i = 0; i < perUnit.length; i++) {
+			if (perUnit[i] == 0L) continue;
+			long room = Math.max(0L, caps.limitAt(i) - held[i]);
+			units = Math.min(units, room / perUnit[i]);
 		}
 		return (int) units;
 	}

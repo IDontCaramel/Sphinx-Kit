@@ -17,7 +17,8 @@ abstract class BlockStateDropsMixin {
 	@ModifyReturnValue(method = "getDrops", at = @At("RETURN"))
 	private List<ItemStack> sk$scaleDrops(List<ItemStack> drops, LootParams.Builder params) {
 		// A moving piston block returns its moved state's drops, which were already scaled.
-		if (LootScaling.inLootCommand() || ((BlockBehaviour.BlockStateBase) (Object) this).getBlock() instanceof MovingPistonBlock) return drops;
+		if (!LootScaling.hasRateRules() || drops.isEmpty() || LootScaling.inLootCommand()
+				|| ((BlockBehaviour.BlockStateBase) (Object) this).getBlock() instanceof MovingPistonBlock) return drops;
 		return LootScaling.scale(drops, params.getLevel().getRandom());
 	}
 }

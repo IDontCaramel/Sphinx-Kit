@@ -12,13 +12,15 @@ import net.minecraft.world.InteractionResult;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
+import net.minecraft.world.level.block.Blocks;
 import org.spongepowered.asm.mixin.Mixin;
 
 @Mixin(BlockItem.class)
 public abstract class BlockItemMixin {
 	@WrapMethod(method = "place")
 	private InteractionResult locksmith$afterPlace(BlockPlaceContext context, Operation<InteractionResult> original) {
-		if (!LocksmithModule.isActive() || !context.getItemInHand().has(DataComponents.CUSTOM_NAME)) {
+		if (!LocksmithModule.isActive() || ((BlockItem) (Object) this).getBlock() != Blocks.CHEST
+				|| !context.getItemInHand().has(DataComponents.CUSTOM_NAME)) {
 			return original.call(context);
 		}
 		// Placing consumes the stack, and an empty stack no longer exposes its components.

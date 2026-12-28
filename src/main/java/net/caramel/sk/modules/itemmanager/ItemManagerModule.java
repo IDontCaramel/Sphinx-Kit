@@ -1,5 +1,7 @@
 package net.caramel.sk.modules.itemmanager;
 
+import it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Reference2ObjectOpenHashMap;
 import net.caramel.sk.core.ConfigStore;
 import net.caramel.sk.core.ItemAllowance;
 import net.caramel.sk.core.SettingsFormat;
@@ -10,6 +12,7 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.world.item.Item;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -17,12 +20,15 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /** Per-item loot rates and chances, survival inventory limits and enchanting rules, and item categories reserved for their owner on death. */
 public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	public static final Logger LOGGER = LoggerFactory.getLogger("sphinx-kit/item-manager");
+
+	private static final AtomicInteger CHANCE_VERSION = new AtomicInteger();
 
 	/** The settings as last saved or reloaded. Changed only under the settings lock. */
 	private static volatile ItemManagerSettings saved = ItemManagerSettings.DEFAULT;
@@ -31,18 +37,39 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	/** The settings gameplay uses. Null while the module is off, so every hook passes through. Written on the server thread. */
 	private static volatile ItemManagerSettings active;
 	private static volatile boolean limited;
-	private static volatile ItemManagerSettings lootSettings;
+	private static volatile Reference2DoubleOpenHashMap<Item> lootRates;
+	private static volatile LootChances.CompiledChances compiledLootChances;
+	private static volatile Reference2ObjectOpenHashMap<Item, ItemRule> enchantRules;
+	private static volatile ItemLimits.CapTable capTable = ItemLimits.CapTable.EMPTY;
 
-	private static volatile Map<Identifier, ItemRule> lootChances = Map.of();
-
-	/** Only items with a percentage or a legacy multiplier. */
-	static Map<Identifier, ItemRule> lootChances() {
-		return lootChances;
+	/** Null when no loot chances are configured. */
+	static LootChances.CompiledChances compiledLootChances() {
+		return compiledLootChances;
 	}
 
-	/** Null when no loot rates change, even if other rules are active. */
-	static ItemManagerSettings lootSettings() {
-		return lootSettings;
+	/** True when any item has a loot chance rule. */
+	public static boolean hasLootChances() {
+		return compiledLootChances != null;
+	}
+
+	/** O(1) item-identity map of non-1.0 loot rates, or null when no rate rules apply. */
+	static Reference2DoubleOpenHashMap<Item> lootRates() {
+		return lootRates;
+	}
+
+	/** O(1) item-identity map of enchanting-restricted rules, or null when none apply. */
+	static Reference2ObjectOpenHashMap<Item, ItemRule> enchantRules() {
+		return enchantRules;
+	}
+
+	/** True when any item restricts enchanting. */
+	public static boolean hasEnchantRules() {
+		return enchantRules != null;
+	}
+
+	/** Precomputed cap table for the active settings. */
+	static ItemLimits.CapTable capTable() {
+		return capTable;
 	}
 
 	/** The active settings, or null when Item Manager is off. */
@@ -77,6 +104,9 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> ItemManagerCommands.register(dispatcher));
 		ServerLifecycleEvents.SERVER_STARTED.register(started -> {
 			server = started;
+			// Recompile item-identity tables once every mod has finished registering items.
+			ItemLimits.refreshPrototypes();
+			if (active != null) compile(active);
 			List<Identifier> unknown = unknownItems(active);
 			if (!unknown.isEmpty()) LOGGER.warn("Item Manager has rules for unregistered items, which apply to nothing: {}", unknown);
 			List<Identifier> enchantments = unknownEnchantments(active);
@@ -144,13 +174,46 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	}
 
 	static void publish(ItemManagerSettings settings) {
-		active = settings;
-		limited = settings.hasLimits();
-		lootSettings = settings.rules().values().stream().anyMatch(rule -> rule.rate() != 1.0) ? settings : null;
-		lootChances = settings.rules().entrySet().stream().filter(entry -> entry.getValue().hasChance())
-				.collect(Collectors.toUnmodifiableMap(Map.Entry::getKey, Map.Entry::getValue));
+		compile(settings);
 		MinecraftServer running = server;
 		if (running != null) EnchantRules.refreshOpenMenus(running);
+	}
+
+	private static void compile(ItemManagerSettings settings) {
+		Reference2DoubleOpenHashMap<Item> rates = null;
+		Reference2ObjectOpenHashMap<Item, ItemRule> enchants = null;
+		Map<Identifier, ItemRule> chances = null;
+		for (Map.Entry<Identifier, ItemRule> entry : settings.rules().entrySet()) {
+			Identifier id = entry.getKey();
+			ItemRule rule = entry.getValue();
+			Item item = BuiltInRegistries.ITEM.getOptional(id).orElse(null);
+			if (rule.rate() != 1.0 && item != null) {
+				if (rates == null) {
+					rates = new Reference2DoubleOpenHashMap<>();
+					rates.defaultReturnValue(1.0);
+				}
+				rates.put(item, rule.rate());
+			}
+			if (rule.restrictsEnchanting() && item != null) {
+				if (enchants == null) enchants = new Reference2ObjectOpenHashMap<>();
+				enchants.put(item, rule);
+			}
+			if (rule.hasChance()) {
+				if (chances == null) chances = new java.util.LinkedHashMap<>();
+				chances.put(id, rule);
+			}
+		}
+		ItemLimits.CapTable caps = ItemLimits.CapTable.build(settings);
+		Map<Identifier, ItemRule> immutableChances = chances == null ? Map.of() : Map.copyOf(chances);
+		LootChances.CompiledChances compiled = immutableChances.isEmpty() ? null
+				: LootChances.CompiledChances.build(CHANCE_VERSION.incrementAndGet(), immutableChances);
+
+		capTable = caps;
+		lootRates = rates;
+		compiledLootChances = compiled;
+		enchantRules = enchants;
+		active = settings;
+		limited = !caps.isEmpty();
 	}
 
 	/** Enchantments come from data packs, so none are known until the server has started. */

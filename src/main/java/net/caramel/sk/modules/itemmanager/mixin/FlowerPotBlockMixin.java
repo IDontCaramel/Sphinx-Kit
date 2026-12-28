@@ -14,6 +14,7 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class FlowerPotBlockMixin {
 	@WrapOperation(method = "useWithoutItem", at = @At(value = "INVOKE", target = "Lnet/minecraft/world/entity/player/Player;addItem(Lnet/minecraft/world/item/ItemStack;)Z"))
 	private boolean sk$deliver(Player player, ItemStack stack, Operation<Boolean> original) {
+		if (!ItemLimits.applies(player)) return original.call(player, stack);
 		return ItemLimits.deliver(player, stack, part -> original.call(player, part));
 	}
 }

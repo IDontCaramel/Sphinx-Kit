@@ -1,5 +1,6 @@
 package net.caramel.sk.modules.locksmith;
 
+import net.caramel.sk.modules.soulbook.Soulbooks;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
@@ -32,7 +33,9 @@ public final class ShopItemNbt {
 	}
 
 	public static Optional<ShopRecord> readPreparedShop(ItemStack stack, ResourceKey<Level> worldKey, BlockPos pos) {
-		Optional<CompoundTag> shop = stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().getCompound(ROOT);
+		CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+		if (data == null || data.isEmpty()) return Optional.empty();
+		Optional<CompoundTag> shop = Soulbooks.readOnlyTag(data).getCompound(ROOT);
 		if (shop.isEmpty()) {
 			return Optional.empty();
 		}

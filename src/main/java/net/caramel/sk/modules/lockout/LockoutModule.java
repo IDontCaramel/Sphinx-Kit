@@ -76,11 +76,18 @@ public final class LockoutModule implements SkModule<LockoutModule.Settings> {
 	/** Check the whole vehicle before it moves, so riding a mob or boat cannot bypass a lock. */
 	public static boolean blocks(Entity traveler, ResourceKey<Level> destination) {
 		if (storage == null || !storage.isLocked(destination) || traveler.level().dimension() == destination) return false;
+		return checkTree(traveler, destination);
+	}
+
+	private static boolean checkTree(Entity entity, ResourceKey<Level> destination) {
 		boolean denied = false;
-		for (Entity entity : traveler.getSelfAndPassengers().toList()) {
-			if (entity instanceof ServerPlayer player && !storage.bypasses(player.getUUID())) {
-				notifyBlocked(player, destination);
-				denied = true;
+		if (entity instanceof ServerPlayer player && !storage.bypasses(player.getUUID())) {
+			notifyBlocked(player, destination);
+			denied = true;
+		}
+		if (entity.isVehicle()) {
+			for (Entity passenger : entity.getPassengers()) {
+				if (checkTree(passenger, destination)) denied = true;
 			}
 		}
 		return denied;
@@ -94,7 +101,7 @@ public final class LockoutModule implements SkModule<LockoutModule.Settings> {
 
 	/** The first End exit sends the player straight to the credits, skipping normal portal processing. */
 	public static boolean allowCredits(ServerPlayer player) {
-		if (storage == null || storage.bypasses(player.getUUID())
+		if (storage == null || !storage.hasAnyLocked() || storage.bypasses(player.getUUID())
 				|| (!storage.isLocked(Level.OVERWORLD) && !storage.isLocked(Level.NETHER))) return true;
 		ResourceKey<Level> destination = player.level().getServer().findRespawnDimension().dimension();
 		var spawn = player.getRespawnConfig();

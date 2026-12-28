@@ -29,11 +29,13 @@ public enum Permissions {
 	public static final Identifier LEGACY_SENTINEL_RELOAD = Identifier.fromNamespaceAndPath("sentinel", "command.reload");
 
 	private final Identifier node;
+	private final Identifier previousNode;
 	private final Identifier legacy;
 	private final int defaultLevel;
 
 	Permissions(String path, Identifier legacy, int defaultLevel) {
 		this.node = Identifier.fromNamespaceAndPath("sphinx-kit", path);
+		this.previousNode = Identifier.fromNamespaceAndPath("sphinx", path);
 		this.legacy = legacy;
 		this.defaultLevel = defaultLevel;
 	}
@@ -57,7 +59,7 @@ public enum Permissions {
 		TriState explicit = owner.checkPermission(node);
 		if (explicit != TriState.DEFAULT) return explicit.get();
 		// Honor explicit grants and denials from before the toolkit rename.
-		TriState previous = owner.checkPermission(Identifier.fromNamespaceAndPath("sphinx", node.getPath()));
+		TriState previous = owner.checkPermission(previousNode);
 		if (previous != TriState.DEFAULT) return previous.get();
 		if (legacyNode != null) {
 			TriState old = owner.checkPermission(legacyNode);

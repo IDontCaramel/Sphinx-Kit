@@ -38,9 +38,8 @@ public final class SentinelModule implements SkModule<SentinelConfig> {
 	public static final Logger LOGGER = LoggerFactory.getLogger("sphinx-kit/sentinel");
 	/** For blocking work (Mojang lookups, Discord requests) that must not run on the server thread. */
 	public static final ExecutorService EXECUTOR = Executors.newVirtualThreadPerTaskExecutor();
-	/** Runs database work for the server thread one task at a time, in the order it was handed in. */
-	private static final ExecutorService DATABASE =
-			Executors.newSingleThreadExecutor(Thread.ofPlatform().name("sentinel-database").daemon().factory());
+	/** Runs database work for the server thread one task at a time, in the order it was handed in. Created only when enabled. */
+	private static volatile ExecutorService database;
 
 	/** Kept where Sentinel stored it, so linked accounts and bans carry over without moving files. */
 	private static final Path DATA_FILE = FabricLoader.getInstance().getConfigDir().resolve("sentinel/sentinel.db");
@@ -71,8 +70,10 @@ public final class SentinelModule implements SkModule<SentinelConfig> {
 	 * Fails once the server has stopped.
 	 */
 	public static <T> CompletableFuture<T> database(Supplier<T> task) {
+		ExecutorService exec = database;
+		if (exec == null) return CompletableFuture.failedFuture(new IllegalStateException("the server has stopped"));
 		try {
-			return CompletableFuture.supplyAsync(task, DATABASE);
+			return CompletableFuture.supplyAsync(task, exec);
 		} catch (RejectedExecutionException e) {
 			return CompletableFuture.failedFuture(new IllegalStateException("the server has stopped", e));
 		}
@@ -127,6 +128,7 @@ public final class SentinelModule implements SkModule<SentinelConfig> {
 		} catch (Exception e) {
 			throw new IllegalStateException("could not open the database " + DATA_FILE + ": " + e.getMessage(), e);
 		}
+		database = Executors.newSingleThreadExecutor(Thread.ofPlatform().name("sentinel-database").daemon().factory());
 
 		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) ->
 				SentinelCommands.register(dispatcher));
@@ -150,13 +152,16 @@ public final class SentinelModule implements SkModule<SentinelConfig> {
 		ServerLifecycleEvents.SERVER_STOPPED.register(s -> {
 			// Let queued work finish before the database closes under it.
 			whitelist.awaitIdle(Duration.ofSeconds(5));
-			DATABASE.shutdown();
-			try {
-				if (!DATABASE.awaitTermination(5, TimeUnit.SECONDS)) {
-					LOGGER.warn("Database work did not finish in time, closing the database anyway");
+			ExecutorService exec = database;
+			if (exec != null) {
+				exec.shutdown();
+				try {
+					if (!exec.awaitTermination(5, TimeUnit.SECONDS)) {
+						LOGGER.warn("Database work did not finish in time, closing the database anyway");
+					}
+				} catch (InterruptedException e) {
+					Thread.currentThread().interrupt();
 				}
-			} catch (InterruptedException e) {
-				Thread.currentThread().interrupt();
 			}
 			data.close();
 		});

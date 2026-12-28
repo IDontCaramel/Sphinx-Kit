@@ -39,9 +39,14 @@ public final class SentinelData implements AutoCloseable {
 
 	private final Path file;
 	private volatile Connection connection;
+	private volatile boolean mayHaveBans = true;
 
 	public SentinelData(Path file) {
 		this.file = file;
+	}
+
+	public boolean mayHaveBans() {
+		return mayHaveBans;
 	}
 
 	public synchronized void open() throws IOException, SQLException {
@@ -49,8 +54,10 @@ public final class SentinelData implements AutoCloseable {
 		SQLiteDataSource source = new SQLiteDataSource();
 		source.setUrl("jdbc:sqlite:" + file.toAbsolutePath());
 		connection = source.getConnection();
+		mayHaveBans = true;
 		try (Statement st = connection.createStatement()) {
 			st.execute("PRAGMA journal_mode = WAL");
+			st.execute("PRAGMA temp_store = MEMORY");
 			st.execute("PRAGMA busy_timeout = 5000");
 			// Migrate in one transaction, so a crash can't leave a half-upgraded schema behind.
 			connection.setAutoCommit(false);
@@ -139,6 +146,7 @@ public final class SentinelData implements AutoCloseable {
 						VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
 				ban.uuid().toString(), ban.name(), ban.discordId(), ban.roleId(), ban.createdAt(), ban.expiresAt(),
 				ban.reason(), ban.staff(), ban.lifted() ? 1 : 0);
+		mayHaveBans = true;
 	}
 
 	public synchronized List<Ban> bans() {
@@ -154,6 +162,7 @@ public final class SentinelData implements AutoCloseable {
 		} catch (SQLException e) {
 			throw new RuntimeException(e);
 		}
+		mayHaveBans = !bans.isEmpty();
 		return bans;
 	}
 

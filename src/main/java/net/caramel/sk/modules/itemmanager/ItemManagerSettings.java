@@ -209,11 +209,17 @@ public record ItemManagerSettings(boolean countBundles, boolean countShulkers, S
 
 	/** True when {@code stack} is reserved for its owner on death. */
 	public boolean isProtected(ItemStack stack) {
-		return protectedCategories.stream().anyMatch(category -> category.contains(stack));
+		for (ItemCategory category : protectedCategories) {
+			if (category.contains(stack)) return true;
+		}
+		return false;
 	}
 
 	/** True when any rule caps possession, so inventory checks can be skipped entirely otherwise. */
 	public boolean hasLimits() {
-		return rules.values().stream().anyMatch(rule -> rule.limit().isPresent());
+		for (ItemRule rule : rules.values()) {
+			if (rule.limit().isPresent()) return true;
+		}
+		return false;
 	}
 }

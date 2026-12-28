@@ -52,7 +52,7 @@ final class ShopInventoryOps {
 		}
 
 		boolean limited = delivery.allowance(soldStack).isPresent();
-		if (!limited && !canInsert(buyerInventory, soldStack.copy())) {
+		if (!limited && !canInsert(buyerInventory, soldStack)) {
 			return false;
 		}
 

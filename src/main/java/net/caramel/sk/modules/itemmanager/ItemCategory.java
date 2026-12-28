@@ -41,6 +41,9 @@ public enum ItemCategory {
 	public boolean contains(ItemStack stack) {
 		// No tag covers elytra.
 		if (this == ARMOR && stack.has(DataComponents.GLIDER)) return true;
-		return tags.stream().anyMatch(stack::is);
+		for (int i = 0; i < tags.size(); i++) {
+			if (stack.is(tags.get(i))) return true;
+		}
+		return false;
 	}
 }
