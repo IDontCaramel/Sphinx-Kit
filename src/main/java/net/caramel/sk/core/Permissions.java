@@ -23,7 +23,8 @@ public enum Permissions {
 	ITEMMANAGER_EDIT("itemmanager.edit", null, 2),
 	TOWNS_ADMIN("towns.admin", null, 2),
 	LOCKOUT_ADMIN("lockout.admin", null, 2),
-	SOULBOOK_ADMIN("soulbook.admin", null, 2);
+	SOULBOOK_ADMIN("soulbook.admin", null, 2),
+	TOTEM_EDIT("totem.edit", null, 2);
 
 	/** Sentinel's {@code /sentinel reload} node, honored for {@link #ADMIN} checks on that command. */
 	public static final Identifier LEGACY_SENTINEL_RELOAD = Identifier.fromNamespaceAndPath("sentinel", "command.reload");
