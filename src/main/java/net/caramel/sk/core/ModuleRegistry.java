@@ -6,6 +6,7 @@ import net.caramel.sk.modules.lockout.LockoutModule;
 import net.caramel.sk.modules.locksmith.LocksmithModule;
 import net.caramel.sk.modules.sentinel.SentinelModule;
 import net.caramel.sk.modules.soulbook.SoulbookModule;
+import net.caramel.sk.modules.totem.TotemModule;
 import net.caramel.sk.modules.towns.TownsModule;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -28,7 +29,7 @@ public final class ModuleRegistry {
 	/** Every module compiled into the jar, in startup order. Adding a feature means adding it here. */
 	public static final List<SkModule<?>> BUILT_IN = List.of(
 			new LocksmithModule(), new SentinelModule(), new DensityModule(), new ItemManagerModule(),
-			new TownsModule(), new SoulbookModule(), new LockoutModule());
+			new TownsModule(), new SoulbookModule(), new LockoutModule(), new TotemModule());
 
 	private static volatile List<Entry> entries = List.of();
 

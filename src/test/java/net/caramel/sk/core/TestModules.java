@@ -4,6 +4,7 @@ import net.caramel.sk.modules.density.config.DensitySettings;
 import net.caramel.sk.modules.itemmanager.ItemManagerSettings;
 import net.caramel.sk.modules.locksmith.LocksmithSettings;
 import net.caramel.sk.modules.sentinel.config.SentinelConfig;
+import net.caramel.sk.modules.totem.TotemSettings;
 import net.caramel.sk.modules.towns.TownsSettings;
 
 import java.util.List;
@@ -15,7 +16,8 @@ public final class TestModules {
 			new SkConfig.ModuleFormat("sentinel", "Sentinel", SentinelConfig.FORMAT),
 			new SkConfig.ModuleFormat("density", "are-you-dense (ayd)", DensitySettings.FORMAT),
 			new SkConfig.ModuleFormat("item-manager", "Item Manager", ItemManagerSettings.FORMAT),
-			new SkConfig.ModuleFormat("towns", "Towns", TownsSettings.FORMAT));
+			new SkConfig.ModuleFormat("towns", "Towns", TownsSettings.FORMAT),
+			new SkConfig.ModuleFormat("totem", "Totem", TotemSettings.FORMAT));
 
 	private TestModules() {
 	}

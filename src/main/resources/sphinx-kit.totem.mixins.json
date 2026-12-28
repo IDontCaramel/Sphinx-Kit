@@ -1,0 +1,14 @@
+{
+	"required": true,
+	"package": "net.caramel.sk.modules.totem.mixin",
+	"compatibilityLevel": "JAVA_25",
+	"mixins": [
+		"LivingEntityMixin"
+	],
+	"injectors": {
+		"defaultRequire": 1
+	},
+	"overwrites": {
+		"requireAnnotations": true
+	}
+}

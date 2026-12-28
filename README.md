@@ -11,6 +11,7 @@ A server-side Fabric mod for Minecraft 26.4.
 - **Soulbook** binds a signed book to its signer. Burning, drowning or dropping the book acts on that player.
 - **Towns** lets admins appoint town leaders, who manage their members. Anyone can view town history.
 - **Lockout** controls which dimensions players can enter through portals.
+- **Totem** makes players wait between uses of a Totem of Undying, 30 seconds by default.
 
 Each module can be disabled.
 
@@ -48,7 +49,7 @@ For subsequent runs, use `python3 scripts/local_server.py`. It rebuilds the mod 
 
 Start the server once to create `config/sphinx-kit/sphinx-kit.toml`. Edit the generated settings, then run `/sphinx-kit reload`. Run `/sphinx-kit status` to check for errors.
 
-Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]`, `[item-manager]`, `[towns]`, `[soulbook]` and `[lockout]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
+Each module has an `enabled` setting under its own table: `[locksmith]`, `[sentinel]`, `[density]`, `[item-manager]`, `[towns]`, `[soulbook]`, `[lockout]` and `[totem]`. Set it to `false` and restart to disable that module. Are You Dense uses the table name `density`.
 
 For Discord, set `token` and `guild_id` under `[sentinel.discord]`, or supply the token through the `SENTINEL_TOKEN` environment variable. Use `/sentinel reload` after changing the settings. In Discord, `/sentinel channel`, `/sentinel role` and `/sentinel settings` configure channels and roles.
 
@@ -97,6 +98,8 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/lockout whitelist add <player>` | Let that player bypass all dimension locks |
 | `/lockout whitelist remove <player>` | Remove that player's bypass |
 | `/lockout logs` | Show the last 10 blocked attempts, newest first |
+| `/totem cooldown` | Show the totem cooldown |
+| `/totem cooldown 30` | Make players wait 30 seconds between totem uses. Use 0 for no cooldown |
 
 Place a prepared shop chest and open it to stock items and collect payment. Other players open a buying screen.
 
@@ -135,9 +138,15 @@ A curse continues after a logout or a server restart. The signer cannot heal whi
 
 While the signer is offline or dead, or already cursed, fire throws the book back out and water leaves it floating. A book on the ground stays in place and blinks until it despawns while the signer is offline, dead or in another dimension.
 
+## Totem cooldown
+
+After a totem saves a player, their other totems do nothing until the cooldown ends. A player who dies while waiting does not use up the totem they hold. The wait shows on the totem in the inventory and hotbar, and continues after a logout or death. A server restart clears it.
+
+`/totem cooldown <seconds>` accepts any whole number from 0 and saves immediately. It also applies to players who are already waiting. The setting is `cooldown_seconds` under `[totem]`. The default of 30 also applies to a settings file from an earlier version.
+
 ## Permissions
 
-With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit`, `sphinx-kit.towns.admin`, `sphinx-kit.lockout.admin` or `sphinx-kit.soulbook.admin` as needed.
+With LuckPerms, grant `sphinx-kit.admin`, `sphinx-kit.locksmith.admin`, `sphinx-kit.locksmith.sell`, `sphinx-kit.sentinel.ban`, `sphinx-kit.density.edit`, `sphinx-kit.itemmanager.edit`, `sphinx-kit.towns.admin`, `sphinx-kit.lockout.admin`, `sphinx-kit.soulbook.admin` or `sphinx-kit.totem.edit` as needed.
 
 ## License
 

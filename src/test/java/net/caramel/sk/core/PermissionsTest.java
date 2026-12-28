@@ -76,6 +76,7 @@ class PermissionsTest {
 		assertEquals("sphinx-kit.towns.admin", Permissions.TOWNS_ADMIN.nodeName());
 		assertEquals("sphinx-kit.lockout.admin", Permissions.LOCKOUT_ADMIN.nodeName());
 		assertEquals("sphinx-kit.soulbook.admin", Permissions.SOULBOOK_ADMIN.nodeName());
+		assertEquals("sphinx-kit.totem.edit", Permissions.TOTEM_EDIT.nodeName());
 	}
 
 	@Test
