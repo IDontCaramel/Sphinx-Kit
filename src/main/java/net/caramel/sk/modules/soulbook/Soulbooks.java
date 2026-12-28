@@ -1,7 +1,9 @@
 package net.caramel.sk.modules.soulbook;
 
+import net.caramel.sk.modules.soulbook.mixin.CustomDataAccessor;
 import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.players.NameAndId;
@@ -23,6 +25,11 @@ public final class Soulbooks {
 	private Soulbooks() {
 	}
 
+	/** Read-only view of {@code data}'s tag without deep-copying when mixins are active. Never mutate the result. */
+	public static CompoundTag readOnlyTag(CustomData data) {
+		return (Object) data instanceof CustomDataAccessor accessor ? accessor.sk$tag() : data.copyTag();
+	}
+
 	/** A signed book whose title or anvil name is "soulbook" or "soul book" in any case. */
 	public static boolean isBound(ItemStack stack) {
 		if (!stack.is(Items.WRITTEN_BOOK)) return false;
@@ -39,12 +46,28 @@ public final class Soulbooks {
 	}
 
 	static Optional<UUID> recordedOwner(ItemStack stack) {
-		return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().read(OWNER, UUIDUtil.CODEC);
+		if (!stack.is(Items.WRITTEN_BOOK)) return Optional.empty();
+		CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+		if (data == null || data.isEmpty()) return Optional.empty();
+		CompoundTag tag = readOnlyTag(data);
+		return tag.contains(OWNER) ? tag.read(OWNER, UUIDUtil.CODEC) : Optional.empty();
 	}
 
 	/** Empty on ordinary books and on soulbooks from before each signer was limited to one. */
 	public static Optional<UUID> recordedId(ItemStack stack) {
-		return stack.getOrDefault(DataComponents.CUSTOM_DATA, CustomData.EMPTY).copyTag().read(ID, UUIDUtil.CODEC);
+		if (!stack.is(Items.WRITTEN_BOOK)) return Optional.empty();
+		CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+		if (data == null || data.isEmpty()) return Optional.empty();
+		CompoundTag tag = readOnlyTag(data);
+		return tag.contains(ID) ? tag.read(ID, UUIDUtil.CODEC) : Optional.empty();
+	}
+
+	/** Fast check for whether a written book carries a soulbook id tag without decoding the UUID. */
+	public static boolean hasRecordedId(ItemStack stack) {
+		if (!stack.is(Items.WRITTEN_BOOK)) return false;
+		CustomData data = stack.get(DataComponents.CUSTOM_DATA);
+		if (data == null || data.isEmpty()) return false;
+		return readOnlyTag(data).contains(ID);
 	}
 
 	/** The recorded owner, or else the author, online or not. May ask Mojang about an author the server has not seen lately. */

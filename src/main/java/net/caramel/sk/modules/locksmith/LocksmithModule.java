@@ -88,6 +88,9 @@ public final class LocksmithModule implements SkModule<LocksmithSettings> {
 			if (!SavedDataFiles.verifyReadable(started, ShopStorage.TYPE) || !SavedDataFiles.verifyReadable(started, RegionStorage.TYPE)) return;
 			server = started;
 		});
-		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
+		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
+			server = null;
+			ShopStorage.clearCache();
+		});
 	}
 }

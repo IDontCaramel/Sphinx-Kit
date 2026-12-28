@@ -111,8 +111,8 @@ public final class BanManager {
 
 	/** Lifts bans that ran out or were pardoned, and takes the banned role away again. */
 	public void checkExpired(MinecraftServer server) {
-		if (!checking.compareAndSet(false, true)) return;
 		SentinelData data = SentinelModule.data();
+		if (!data.mayHaveBans() || !checking.compareAndSet(false, true)) return;
 		CompletableFuture<List<SentinelData.Ban>> lifted = new CompletableFuture<>();
 		SentinelModule.database(data::bans).whenComplete((bans, error) -> {
 			if (error != null) {
@@ -129,7 +129,8 @@ public final class BanManager {
 				});
 			}
 		});
-		lifted.thenCompose(bans -> SentinelModule.database(() -> removeRoles(data, bans))).whenComplete((ok, error) -> {
+		lifted.thenCompose(bans -> bans.isEmpty() ? CompletableFuture.completedFuture(null)
+				: SentinelModule.database(() -> removeRoles(data, bans))).whenComplete((ok, error) -> {
 			checking.set(false);
 			if (error != null) SentinelModule.LOGGER.error("Checking for expired bans failed", error);
 		});

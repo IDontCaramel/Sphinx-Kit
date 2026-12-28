@@ -56,6 +56,8 @@ public final class SoulbookDrop {
 	private int groundTicks;
 	private boolean drowning;
 	private boolean hidden;
+	private ItemStack hiddenStack;
+	private UUID cachedSigner;
 	private ChunkPos heldChunk;
 	/** Height the book last stood or floated at, from which climbs are measured. */
 	private double footing;
@@ -82,7 +84,11 @@ public final class SoulbookDrop {
 	public void tick(ServerLevel level) {
 		if (drowning) {
 			// A logout pauses the curse. Only death lifts it.
-			UUID signer = Soulbooks.recordedOwner(book.getItem()).orElseThrow();
+			UUID signer = cachedSigner;
+			if (signer == null) {
+				signer = Soulbooks.recordedOwner(book.getItem()).orElseThrow();
+				cachedSigner = signer;
+			}
 			if (SoulCurses.get(level.getServer()).isCursed(signer)) keepFloating();
 			else book.discard();
 			return;
@@ -210,10 +216,15 @@ public final class SoulbookDrop {
 		boolean hide = waiting && book.tickCount / BLINK_TICKS % 2 == 1;
 		if (hide == hidden) return;
 		hidden = hide;
-		ItemStack shown = book.getItem();
+		ItemStack shown;
 		if (hide) {
-			shown = shown.copy();
-			shown.set(DataComponents.ITEM_MODEL, NO_MODEL);
+			if (hiddenStack == null) {
+				hiddenStack = book.getItem().copy();
+				hiddenStack.set(DataComponents.ITEM_MODEL, NO_MODEL);
+			}
+			shown = hiddenStack;
+		} else {
+			shown = book.getItem();
 		}
 		level.getChunkSource().sendToTrackingPlayers(book, new ClientboundSetEntityDataPacket(book.getId(),
 				List.of(SynchedEntityData.DataValue.create(ItemEntityAccessor.sk$itemData(), shown))));

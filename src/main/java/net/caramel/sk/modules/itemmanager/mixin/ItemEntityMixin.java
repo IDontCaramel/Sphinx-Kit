@@ -24,7 +24,8 @@ abstract class ItemEntityMixin implements DeathProtection.Reservable {
 
 	@Inject(method = "playerTouch", at = @At("HEAD"), cancellable = true)
 	private void sk$limitPickup(Player player, CallbackInfo ci) {
-		if (pickupDelay != 0 || target != null && !target.equals(player.getUUID()) || player.level().isClientSide()) return;
+		if (!ItemManagerModule.limitsApply() || pickupDelay != 0
+				|| target != null && !target.equals(player.getUUID()) || player.level().isClientSide()) return;
 		if (ItemLimits.limitPickup((ItemEntity) (Object) this, player)) ci.cancel();
 	}
 

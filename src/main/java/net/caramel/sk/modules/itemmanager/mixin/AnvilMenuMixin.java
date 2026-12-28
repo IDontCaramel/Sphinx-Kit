@@ -1,6 +1,7 @@
 package net.caramel.sk.modules.itemmanager.mixin;
 
 import net.caramel.sk.modules.itemmanager.EnchantRules;
+import net.caramel.sk.modules.itemmanager.ItemManagerModule;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AnvilMenu;
 import net.minecraft.world.inventory.DataSlot;
@@ -35,7 +36,7 @@ abstract class AnvilMenuMixin extends ItemCombinerMenu {
 
 	@Inject(method = "createResult", at = @At("TAIL"))
 	private void sk$hideBlockedResult(CallbackInfo ci) {
-		if (EnchantRules.blocksAnvil(inputSlots.getItem(0), resultSlots.getItem(0))) {
+		if (ItemManagerModule.hasEnchantRules() && EnchantRules.blocksAnvil(inputSlots.getItem(0), resultSlots.getItem(0))) {
 			resultSlots.setItem(0, ItemStack.EMPTY);
 			cost.set(0);
 		}
@@ -43,6 +44,6 @@ abstract class AnvilMenuMixin extends ItemCombinerMenu {
 
 	@Inject(method = "mayPickup", at = @At("HEAD"), cancellable = true)
 	private void sk$recheck(Player player, boolean hasItem, CallbackInfoReturnable<Boolean> cir) {
-		if (EnchantRules.blocksAnvil(inputSlots.getItem(0), resultSlots.getItem(0))) cir.setReturnValue(false);
+		if (ItemManagerModule.hasEnchantRules() && EnchantRules.blocksAnvil(inputSlots.getItem(0), resultSlots.getItem(0))) cir.setReturnValue(false);
 	}
 }

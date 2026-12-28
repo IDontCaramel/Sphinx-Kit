@@ -54,8 +54,12 @@ final class LockoutStorage extends SavedData {
 		return changed;
 	}
 
+	boolean hasAnyLocked() {
+		return !locked.isEmpty();
+	}
+
 	boolean isLocked(ResourceKey<Level> dimension) {
-		return locked.contains(dimension);
+		return !locked.isEmpty() && locked.contains(dimension);
 	}
 
 	boolean bypasses(UUID player) {

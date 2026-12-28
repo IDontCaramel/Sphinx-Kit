@@ -151,4 +151,12 @@ class LootChancesTest {
 		assertEquals(1, reduced.size());
 		assertSame(rolled.get(1), reduced.getFirst());
 	}
+
+	@Test
+	void blockedUnpredictedItemAddedDuringRetryIsStillRemoved() {
+		var rules = Map.of(DIAMOND, ItemRule.DEFAULT.withChance(0), EMERALD, ItemRule.DEFAULT.withChance(100));
+		var result = LootChances.applyRules(loot(Items.DIRT), rules, EMERALD::equals, () -> 0,
+				id -> loot(Items.DIAMOND, Items.EMERALD));
+		assertEquals(List.of(Items.EMERALD), result.stream().map(ItemStack::getItem).toList());
+	}
 }

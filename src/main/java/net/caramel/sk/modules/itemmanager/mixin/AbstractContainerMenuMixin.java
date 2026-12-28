@@ -4,6 +4,7 @@ import com.llamalad7.mixinextras.injector.wrapmethod.WrapMethod;
 import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
 import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import net.caramel.sk.modules.itemmanager.ClickGuard;
+import net.caramel.sk.modules.itemmanager.ItemLimits;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.ContainerInput;
@@ -16,7 +17,11 @@ import org.spongepowered.asm.mixin.injection.At;
 abstract class AbstractContainerMenuMixin {
 	@WrapMethod(method = "clicked")
 	private void sk$guardClick(int slotIndex, int buttonNum, ContainerInput input, Player player, Operation<Void> original) {
-		ClickGuard.clicked((AbstractContainerMenu) (Object) this, slotIndex, input, player, () -> original.call(slotIndex, buttonNum, input, player));
+		if (!ItemLimits.applies(player)) {
+			original.call(slotIndex, buttonNum, input, player);
+			return;
+		}
+		ClickGuard.clicked((AbstractContainerMenu) (Object) this, slotIndex, buttonNum, input, player, () -> original.call(slotIndex, buttonNum, input, player));
 	}
 
 	@WrapOperation(method = "doClick", at = @At(value = "INVOKE",

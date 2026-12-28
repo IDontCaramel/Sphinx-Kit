@@ -11,6 +11,8 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 
 import java.util.List;
 import java.util.Set;
@@ -55,18 +57,33 @@ public final class SoulbookModule implements SkModule<SoulbookModule.Settings> {
 		enabled = true;
 		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> SoulbookCommands.register(dispatcher));
 		ServerLifecycleEvents.SERVER_STARTED.register(started -> {
-			if (SavedDataFiles.verifyReadable(started, SoulbookClaims.TYPE)) server = started;
+			if (SavedDataFiles.verifyReadable(started, SoulbookClaims.TYPE)) {
+				server = started;
+				SoulbookClaims.get(started);
+				SoulCurses.get(started);
+			}
 		});
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
 			// Whoever picks a book up leaves an empty stack behind, so a full one means the book is gone.
-			if (entity instanceof ItemEntity item && item.getRemovalReason() != null && item.getRemovalReason().shouldDestroy()) {
-				SoulbookClaims.get(level.getServer()).releaseDestroyed(item.getItem());
+			if (entity instanceof ItemEntity item) {
+				ItemStack stack = item.getItem();
+				if (stack.is(Items.WRITTEN_BOOK) && item.getRemovalReason() != null && item.getRemovalReason().shouldDestroy()) {
+					SoulbookClaims.get(level.getServer()).releaseDestroyed(stack);
+				}
 			}
 		});
-		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
-		ServerTickEvents.END_SERVER_TICK.register(ticked -> SoulCurses.get(ticked).tick(ticked));
+		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
+			server = null;
+			SoulbookClaims.clearCache();
+			SoulCurses.clearCache();
+		});
+		ServerTickEvents.END_SERVER_TICK.register(ticked -> {
+			if (SoulCurses.hasActiveCurses()) SoulCurses.get(ticked).tick(ticked);
+		});
 		ServerLivingEntityEvents.AFTER_DEATH.register((entity, source) -> {
-			if (entity instanceof ServerPlayer player) SoulCurses.get(player.level().getServer()).lift(player.getUUID());
+			if (SoulCurses.hasActiveCurses() && entity instanceof ServerPlayer player) {
+				SoulCurses.get(player.level().getServer()).lift(player.getUUID());
+			}
 		});
 	}
 

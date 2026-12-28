@@ -9,6 +9,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -28,14 +29,35 @@ public final class SoulCurses extends SavedData {
 	private static final int OUT_OF_AIR = -20;
 	private static final byte DROWN_PARTICLES_EVENT = 67;
 
+	private static volatile MinecraftServer cachedServer;
+	private static volatile SoulCurses cachedInstance;
+	private static volatile boolean hasActive;
+
 	private final Map<UUID, SoulCurse> active;
+	private final List<UUID> tickScratch = new ArrayList<>();
 
 	SoulCurses(Map<UUID, SoulCurse> active) {
 		this.active = new HashMap<>(active);
 	}
 
 	public static SoulCurses get(MinecraftServer server) {
-		return server.getDataStorage().computeIfAbsent(TYPE);
+		if (server == cachedServer && cachedInstance != null) return cachedInstance;
+		SoulCurses curses = server.getDataStorage().computeIfAbsent(TYPE);
+		cachedServer = server;
+		cachedInstance = curses;
+		hasActive = !curses.active.isEmpty();
+		return curses;
+	}
+
+	static void clearCache() {
+		cachedServer = null;
+		cachedInstance = null;
+		hasActive = false;
+	}
+
+	/** Fast check so tick and healing hooks skip all lookups while nobody is cursed. */
+	public static boolean hasActiveCurses() {
+		return hasActive;
 	}
 
 	public boolean isCursed(UUID player) {
@@ -50,28 +72,46 @@ public final class SoulCurses extends SavedData {
 	boolean start(ServerPlayer owner, SoulCurse.Kind kind, Optional<String> thrower) {
 		if (owner == null || isCursed(owner.getUUID())) return false;
 		active.put(owner.getUUID(), new SoulCurse(kind, thrower, kind == SoulCurse.Kind.DROWN ? owner.getAirSupply() : 0));
+		if (cachedInstance == this) hasActive = true;
 		setDirty();
 		return true;
 	}
 
 	void lift(UUID player) {
-		if (active.remove(player) != null) setDirty();
+		if (active.remove(player) != null) {
+			if (cachedInstance == this) hasActive = !active.isEmpty();
+			setDirty();
+		}
 	}
 
 	void tick(MinecraftServer server) {
+		int count = active.size();
+		if (count == 0) return;
+		if (count == 1) {
+			tickOne(server, active.keySet().iterator().next());
+			return;
+		}
 		// A death lifts the curse while this loop runs.
-		for (UUID id : List.copyOf(active.keySet())) {
-			ServerPlayer player = server.getPlayerList().getPlayer(id);
-			if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) continue;
-			SoulCurse curse = active.get(id);
-			if (player.hasEffect(curse.kind().protection)) {
-				if (curse.kind() == SoulCurse.Kind.DROWN) catchBreath(player, curse);
-				continue;
-			}
-			switch (curse.kind()) {
-				case BURN -> burn(player, curse);
-				case DROWN -> drown(player, curse);
-			}
+		tickScratch.clear();
+		tickScratch.addAll(active.keySet());
+		for (int i = 0, n = tickScratch.size(); i < n; i++) {
+			tickOne(server, tickScratch.get(i));
+		}
+		tickScratch.clear();
+	}
+
+	private void tickOne(MinecraftServer server, UUID id) {
+		ServerPlayer player = server.getPlayerList().getPlayer(id);
+		if (player == null || !player.isAlive() || player.isCreative() || player.isSpectator()) return;
+		SoulCurse curse = active.get(id);
+		if (curse == null) return;
+		if (player.hasEffect(curse.kind().protection)) {
+			if (curse.kind() == SoulCurse.Kind.DROWN) catchBreath(player, curse);
+			return;
+		}
+		switch (curse.kind()) {
+			case BURN -> burn(player, curse);
+			case DROWN -> drown(player, curse);
 		}
 	}
 

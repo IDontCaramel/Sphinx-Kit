@@ -1,10 +1,11 @@
 package net.caramel.sk.modules.itemmanager;
 
 import it.unimi.dsi.fastutil.objects.ObjectArrayList;
+import it.unimi.dsi.fastutil.objects.Reference2DoubleOpenHashMap;
 import net.minecraft.core.component.DataComponents;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.Container;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.component.Bees;
 import net.minecraft.world.item.component.BundleContents;
@@ -29,6 +30,14 @@ public final class LootScaling {
 	private static int lootCommandDepth;
 
 	private LootScaling() {
+	}
+
+	public static boolean hasLootRules() {
+		return ItemManagerModule.lootRates() != null || ItemManagerModule.hasLootChances();
+	}
+
+	public static boolean hasRateRules() {
+		return ItemManagerModule.lootRates() != null;
 	}
 
 	public static boolean inLootCommand() {
@@ -57,20 +66,35 @@ public final class LootScaling {
 		return Math.min(whole, Math.max(MAX_ITEMS_PER_STACK, count));
 	}
 
-	/** The rate for this stack, or 1 when no rule applies or the stack carries stored items. */
-	static double rateFor(ItemManagerSettings settings, ItemStack stack) {
+	private static long scaledCount(int count, double rate, RandomSource random) {
+		double exact = count * rate;
+		long whole = (long) Math.floor(exact);
+		double fraction = exact - whole;
+		if (fraction > 0 && random.nextDouble() < fraction) whole++;
+		return Math.min(whole, Math.max(MAX_ITEMS_PER_STACK, count));
+	}
+
+	/** The active rate for this stack, or 1 when no rule applies or the stack carries stored items. */
+	static double rateFor(ItemStack stack) {
+		Reference2DoubleOpenHashMap<Item> rates = ItemManagerModule.lootRates();
+		return rates == null ? 1.0 : rateFor(rates, stack);
+	}
+
+	private static double rateFor(Reference2DoubleOpenHashMap<Item> rates, ItemStack stack) {
 		if (stack.isEmpty()) return 1.0;
-		double rate = settings.rule(BuiltInRegistries.ITEM.getKey(stack.getItem())).rate();
+		double rate = rates.getDouble(stack.getItem());
 		return rate != 1.0 && carriesContents(stack) ? 1.0 : rate;
 	}
 
 	/** Filled shulker boxes, bundles, beehives and other drops that hold a possession rather than new loot. */
 	static boolean carriesContents(ItemStack stack) {
-		return !stack.getOrDefault(DataComponents.CONTAINER, ItemContainerContents.EMPTY).equals(ItemContainerContents.EMPTY)
-				|| !stack.getOrDefault(DataComponents.BUNDLE_CONTENTS, BundleContents.EMPTY).isEmpty()
-				|| !stack.getOrDefault(DataComponents.BEES, Bees.EMPTY).bees().isEmpty()
-				|| stack.has(DataComponents.BLOCK_ENTITY_DATA)
-				|| stack.has(DataComponents.CONTAINER_LOOT);
+		ItemContainerContents container = stack.get(DataComponents.CONTAINER);
+		if (container != null && !container.equals(ItemContainerContents.EMPTY)) return true;
+		BundleContents bundle = stack.get(DataComponents.BUNDLE_CONTENTS);
+		if (bundle != null && !bundle.isEmpty()) return true;
+		Bees bees = stack.get(DataComponents.BEES);
+		if (bees != null && !bees.bees().isEmpty()) return true;
+		return stack.has(DataComponents.BLOCK_ENTITY_DATA) || stack.has(DataComponents.CONTAINER_LOOT);
 	}
 
 	/** Emits {@code total} items like {@code template}, split at its legal stack size, keeping its components. */
@@ -85,6 +109,7 @@ public final class LootScaling {
 
 	/** Applies chances, then rates, to one finished roll of {@code table}. Returns the same list when nothing changes. */
 	public static ObjectArrayList<ItemStack> generate(LootTable table, LootParams params, ObjectArrayList<ItemStack> rolled) {
+		if (!hasLootRules()) return rolled;
 		RandomSource random = params.getLevel().getRandom();
 		return asArrayList(scale(LootChances.apply(table, params, rolled, random), random));
 	}
@@ -95,30 +120,30 @@ public final class LootScaling {
 
 	/** Scales a finished list of drops. Returns the same list when nothing changes. */
 	public static List<ItemStack> scale(List<ItemStack> drops, RandomSource random) {
-		ItemManagerSettings settings = ItemManagerModule.lootSettings();
-		if (settings == null || drops.isEmpty()) return drops;
+		Reference2DoubleOpenHashMap<Item> rates = ItemManagerModule.lootRates();
+		if (rates == null || drops.isEmpty()) return drops;
 		List<ItemStack> scaled = null;
-		for (int i = 0; i < drops.size(); i++) {
+		for (int i = 0, size = drops.size(); i < size; i++) {
 			ItemStack stack = drops.get(i);
-			double rate = rateFor(settings, stack);
+			double rate = rateFor(rates, stack);
 			if (rate == 1.0) {
 				if (scaled != null) scaled.add(stack);
 				continue;
 			}
 			if (scaled == null) scaled = new ArrayList<>(drops.subList(0, i));
-			emit(stack, scaledCount(stack.getCount(), rate, random::nextDouble), scaled::add);
+			emit(stack, scaledCount(stack.getCount(), rate, random), scaled::add);
 		}
 		return scaled == null ? drops : scaled;
 	}
 
 	/** Wraps a drop consumer so that each generated stack is scaled before it reaches the world. */
 	public static Consumer<ItemStack> scale(Consumer<ItemStack> output, RandomSource random) {
-		ItemManagerSettings settings = ItemManagerModule.lootSettings();
-		if (settings == null) return output;
+		Reference2DoubleOpenHashMap<Item> rates = ItemManagerModule.lootRates();
+		if (rates == null) return output;
 		return stack -> {
-			double rate = rateFor(settings, stack);
+			double rate = rateFor(rates, stack);
 			if (rate == 1.0) output.accept(stack);
-			else emit(stack, scaledCount(stack.getCount(), rate, random::nextDouble), output);
+			else emit(stack, scaledCount(stack.getCount(), rate, random), output);
 		};
 	}
 
@@ -130,22 +155,28 @@ public final class LootScaling {
 	}
 
 	public static ContainerLoot splitForContainer(List<ItemStack> rolled, RandomSource random) {
-		ItemManagerSettings settings = ItemManagerModule.lootSettings();
-		if (settings == null) return new ContainerLoot(rolled, List.of());
-		List<ItemStack> ordinary = new ArrayList<>(rolled.size());
-		List<ItemStack> bonus = new ArrayList<>();
-		for (ItemStack stack : rolled) {
-			double rate = rateFor(settings, stack);
+		Reference2DoubleOpenHashMap<Item> rates = ItemManagerModule.lootRates();
+		if (rates == null || rolled.isEmpty()) return new ContainerLoot(rolled, List.of());
+		List<ItemStack> ordinary = null;
+		List<ItemStack> bonus = null;
+		for (int i = 0, size = rolled.size(); i < size; i++) {
+			ItemStack stack = rolled.get(i);
+			double rate = rateFor(rates, stack);
 			if (rate == 1.0) {
-				ordinary.add(stack);
+				if (ordinary != null) ordinary.add(stack);
 				continue;
 			}
-			long total = scaledCount(stack.getCount(), rate, random::nextDouble);
+			if (ordinary == null) ordinary = new ArrayList<>(rolled.subList(0, i));
+			long total = scaledCount(stack.getCount(), rate, random);
 			long base = Math.min(total, stack.getCount());
 			emit(stack, base, ordinary::add);
-			emit(stack, total - base, bonus::add);
+			if (total > base) {
+				if (bonus == null) bonus = new ArrayList<>();
+				emit(stack, total - base, bonus::add);
+			}
 		}
-		return new ContainerLoot(ordinary, bonus);
+		if (ordinary == null) return new ContainerLoot(rolled, List.of());
+		return new ContainerLoot(ordinary, bonus == null ? List.of() : bonus);
 	}
 
 	/**
