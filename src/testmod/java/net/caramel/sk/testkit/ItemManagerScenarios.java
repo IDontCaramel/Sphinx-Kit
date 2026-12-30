@@ -1,5 +1,6 @@
 package net.caramel.sk.testkit;
 
+import net.caramel.sk.modules.itemmanager.DeathProtection;
 import net.caramel.sk.modules.itemmanager.ItemManagerModule;
 import net.caramel.sk.modules.itemmanager.ItemManagerSettings;
 import net.caramel.sk.modules.locksmith.BuyScreenHandler;
@@ -64,6 +65,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
+import java.util.UUID;
 
 /**
  * Item Manager checks on a real server. The smoke script sets the rules with {@code /im} first; each
@@ -399,8 +401,86 @@ final class ItemManagerScenarios {
 				respawned.getInventory().toString());
 		drops.forEach(ItemEntity::discard);
 
+		sharedDrops(level, base.offset(0, 0, 12), checks);
+
 		ItemEntity loose = new ItemEntity(level, base.getX(), base.getY(), base.getZ(), new ItemStack(Items.DIAMOND));
 		checks.check("hoppers still take ordinary drops", !loose.hasPickUpDelay() && HopperBlockEntity.addItem(chest, loose), "left");
+	}
+
+	/** {@code /pickup allow} and the end of the reserved time. */
+	private static void sharedDrops(ServerLevel level, BlockPos at, Checks checks) {
+		TestPlayer owner = player(level, "Protected", at);
+		TestPlayer friend = player(level, "Friend", at);
+		TestPlayer thief = player(level, "Thief", at);
+		List<ItemEntity> first = deathDrops(level, owner);
+		List<ItemEntity> second = deathDrops(level, owner);
+		first.getFirst().playerTouch(friend);
+		checks.check("a friend needs permission to take protected drops", held(friend, Items.DIAMOND_PICKAXE) == 0, "taken");
+
+		level.getServer().getPlayerList().getPlayers().add(friend);
+		try {
+			level.getServer().getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "pickup allow Friend");
+		} finally {
+			level.getServer().getPlayerList().getPlayers().remove(friend);
+		}
+		first.getFirst().playerTouch(thief);
+		checks.check("/pickup allow covers only the named player", thief.getInventory().isEmpty(), "taken");
+		for (int i = 0; i < friend.getInventory().getContainerSize(); i++) friend.getInventory().setItem(i, new ItemStack(Items.DIRT, 64));
+		first.getFirst().playerTouch(friend);
+		friend.getInventory().clearContent();
+		second.forEach(drop -> drop.playerTouch(friend));
+		checks.check("a full inventory does not use up the permission, which covers every drop from one death",
+				second.stream().allMatch(ItemEntity::isRemoved), owner.messages + " " + friend.getInventory());
+		first.forEach(drop -> drop.playerTouch(friend));
+		checks.check("the permission does not cover another death", first.stream().noneMatch(ItemEntity::isRemoved), "taken");
+
+		ItemEntity drop = first.getFirst();
+		setField(drop, "age", 4799);
+		drop.tick();
+		drop.playerTouch(thief);
+		checks.check("drops stay reserved for 4 minutes", thief.getInventory().isEmpty() && drop.getAge() == 4800, "age " + drop.getAge());
+		drop.tick();
+		checks.check("mobs may take drops after 4 minutes", !drop.hasPickUpDelay(), "still reserved");
+		drop.playerTouch(thief);
+		checks.check("anyone can take drops after 4 minutes", drop.isRemoved() && held(thief, Items.DIAMOND_PICKAXE) == 1, "not taken");
+		ItemEntity last = first.getLast();
+		setField(last, "age", 5999);
+		last.tick();
+		checks.check("drops despawn after 5 minutes", last.isRemoved(), "age " + last.getAge());
+
+		ItemEntity given = new ItemEntity(level, at.getX(), at.getY(), at.getZ(), new ItemStack(Items.BREAD, 2), 0, 0, 0);
+		given.setTarget(owner.getUUID());
+		UUID death = UUID.randomUUID();
+		ItemEntity firstDeath = taggedBread(level, at, owner, death);
+		ItemEntity sameDeath = taggedBread(level, at, owner, death);
+		ItemEntity otherDeath = taggedBread(level, at, owner, UUID.randomUUID());
+		for (ItemEntity other : List.of(given, otherDeath, sameDeath)) invoke(ItemEntity.class, firstDeath, "tryToMerge", other);
+		checks.check("only drops from the same death merge", given.getItem().getCount() == 2 && otherDeath.getItem().getCount() == 1
+				&& firstDeath.getItem().getCount() + sameDeath.getItem().getCount() == 2 && firstDeath.isRemoved() != sameDeath.isRemoved(),
+				given + " " + otherDeath + " " + firstDeath + " " + sameDeath);
+		setField(given, "age", 4800);
+		given.tick();
+		given.playerTouch(thief);
+		checks.check("items reserved by /give keep vanilla's rules", held(thief, Items.BREAD) == 0 && !given.isRemoved(), "taken");
+	}
+
+	private static ItemEntity taggedBread(ServerLevel level, BlockPos at, TestPlayer owner, UUID death) {
+		ItemEntity bread = new ItemEntity(level, at.getX(), at.getY(), at.getZ(), new ItemStack(Items.BREAD), 0, 0, 0);
+		bread.setTarget(owner.getUUID());
+		bread.setAttached(DeathProtection.DEATH, death);
+		return bread;
+	}
+
+	/** Kills {@code owner} with a pickaxe and an elytra, and returns those drops in that order, ready for pickup. */
+	private static List<ItemEntity> deathDrops(ServerLevel level, TestPlayer owner) {
+		AABB area = new AABB(owner.blockPosition()).inflate(4);
+		List<ItemEntity> before = level.getEntitiesOfClass(ItemEntity.class, area);
+		owner.getInventory().setItem(0, new ItemStack(Items.DIAMOND_PICKAXE));
+		owner.getInventory().setItem(1, new ItemStack(Items.ELYTRA));
+		owner.die(level.damageSources().genericKill());
+		List<ItemEntity> drops = level.getEntitiesOfClass(ItemEntity.class, area, drop -> !before.contains(drop));
+		drops.forEach(ItemEntity::setNoPickUpDelay);
+		return drops.stream().sorted(java.util.Comparator.comparing(drop -> drop.getItem().is(Items.ELYTRA))).toList();
 	}
 
 	private static Optional<ItemEntity> wantedItem(ServerLevel level, Piglin piglin) {

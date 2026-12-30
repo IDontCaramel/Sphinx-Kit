@@ -1250,6 +1250,14 @@ def phase_item_manager():
     write_usercache(server, ["Owner", "Buyer", "Pat"])
     server.start()
     expect(phase, "an older three-module sphinx-kit.toml enables Item Manager", re.search(r"Module item-manager is enabled", server.log))
+    # Nobody has died yet, so this fails if the death ID is only registered on the first death.
+    server.cmd("forceload add 0 0", r"force loaded|[Mm]arked chunk")
+    server.cmd('summon item 0 300 0 {NoGravity:1b,Tags:["saved_drop"],Item:{id:"minecraft:shield"},"fabric:attachments":{"sphinx-kit:death":[I;1,2,3,4]}}',
+               r"Summoned new")
+    server.cmd('data get entity @e[tag=saved_drop,limit=1] "fabric:attachments"', r"sphinx-kit:death.*\[I; 1, 2, 3, 4\]")
+    server.cmd("kill @e[tag=saved_drop]", r"Killed")
+    server.cmd("forceload remove 0 0", r"[Uu]nmarked chunk")
+    record(phase, "saved death drops keep their death ID after a restart", True)
     settings = im_settings(server)
     expect(phase, "the Item Manager table has every switch and no rules",
            settings == {"enabled": True, "count_bundle_contents": True, "count_shulker_contents": True, "protect": IM_UNPROTECTED}, str(settings))
