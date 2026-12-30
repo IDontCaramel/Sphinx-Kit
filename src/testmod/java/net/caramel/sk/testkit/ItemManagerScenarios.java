@@ -16,6 +16,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityTypes;
@@ -417,12 +418,12 @@ final class ItemManagerScenarios {
 		first.getFirst().playerTouch(friend);
 		checks.check("a friend needs permission to take protected drops", held(friend, Items.DIAMOND_PICKAXE) == 0, "taken");
 
-		level.getServer().getPlayerList().getPlayers().add(friend);
-		try {
-			level.getServer().getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "pickup allow Friend");
-		} finally {
-			level.getServer().getPlayerList().getPlayers().remove(friend);
-		}
+		togglePickup(level, owner, friend);
+		togglePickup(level, owner, friend);
+		first.getFirst().playerTouch(friend);
+		checks.check("a second /pickup allow takes the permission away", held(friend, Items.DIAMOND_PICKAXE) == 0, "taken");
+
+		togglePickup(level, owner, friend);
 		first.getFirst().playerTouch(thief);
 		checks.check("/pickup allow covers only the named player", thief.getInventory().isEmpty(), "taken");
 		for (int i = 0; i < friend.getInventory().getContainerSize(); i++) friend.getInventory().setItem(i, new ItemStack(Items.DIRT, 64));
@@ -433,6 +434,17 @@ final class ItemManagerScenarios {
 				second.stream().allMatch(ItemEntity::isRemoved), owner.messages + " " + friend.getInventory());
 		first.forEach(drop -> drop.playerTouch(friend));
 		checks.check("the permission does not cover another death", first.stream().noneMatch(ItemEntity::isRemoved), "taken");
+		togglePickup(level, owner, friend);
+		first.forEach(drop -> drop.playerTouch(friend));
+		checks.check("taking away a used permission does not give a new one", first.stream().noneMatch(ItemEntity::isRemoved), "taken");
+
+		List<ItemEntity> third = deathDrops(level, owner);
+		togglePickup(level, owner, friend);
+		third.getFirst().playerTouch(friend);
+		togglePickup(level, owner, friend);
+		third.getLast().playerTouch(friend);
+		checks.check("/pickup allow can stop a friend partway through collecting",
+				third.getFirst().isRemoved() && !third.getLast().isRemoved(), owner.messages.toString());
 
 		ItemEntity drop = first.getFirst();
 		setField(drop, "age", 4799);
@@ -462,6 +474,16 @@ final class ItemManagerScenarios {
 		given.tick();
 		given.playerTouch(thief);
 		checks.check("items reserved by /give keep vanilla's rules", held(thief, Items.BREAD) == 0 && !given.isRemoved(), "taken");
+	}
+
+	private static void togglePickup(ServerLevel level, TestPlayer owner, TestPlayer friend) {
+		List<ServerPlayer> online = level.getServer().getPlayerList().getPlayers();
+		online.add(friend);
+		try {
+			level.getServer().getCommands().performPrefixedCommand(owner.createCommandSourceStack(), "pickup allow " + friend.getPlainTextName());
+		} finally {
+			online.remove(friend);
+		}
 	}
 
 	private static ItemEntity taggedBread(ServerLevel level, BlockPos at, TestPlayer owner, UUID death) {

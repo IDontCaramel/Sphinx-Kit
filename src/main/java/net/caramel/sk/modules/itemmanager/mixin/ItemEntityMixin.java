@@ -59,7 +59,9 @@ abstract class ItemEntityMixin implements DeathProtection.Reservable {
 		} finally {
 			target = owner;
 		}
-		if (item.isRemoved() || item.getItem().getCount() < count) PickupGrants.use(owner, friend, death);
+		if (item.isRemoved() || item.getItem().getCount() < count) {
+			PickupGrants.use(owner, friend, death, player.level().getServer().getTickCount());
+		}
 	}
 
 	@Inject(method = "playerTouch", at = @At("HEAD"), cancellable = true)
