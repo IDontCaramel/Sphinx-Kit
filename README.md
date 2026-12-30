@@ -81,8 +81,9 @@ Under `[towns]`, `min_players` (default 3) and `max_players` (default 10) both c
 | `/im enchant minecraft:diamond_sword reset` | Remove every enchanting rule from diamond swords |
 | `/im reset minecraft:diamond` | Remove every rule for diamonds: rate, chance, limit and enchanting |
 | `/im reset all` | Remove the rules for all items. Death drop protection stays as set |
-| `/im protect armor` | Let only the player who died pick up the armor they drop |
+| `/im protect armor` | Reserve dropped armor for the player who died for 4 minutes |
 | `/im protect armor false` | Let anyone pick up dropped armor again |
+| `/pickup allow <player>` | Let an online player pick up your protected items from one death. Anyone can use this |
 | `/town create <name> <player>` | Create a town with the given player as leader. Requires `sphinx-kit.towns.admin` (operator level 2 by default) |
 | `/town stats` | List disbanded towns and their leaders, newest first |
 | `/town stats <name>` | Show the leader, current or final roster, and previous members for each town that used this name |
@@ -116,7 +117,9 @@ Item Manager changes save immediately. Limits leave existing items intact, and e
 
 Enchanting rules apply at enchanting tables and anvils. A table never rolls a blocked enchantment and lowers a limited one to its limit. An anvil shows no result when it would add or raise an enchantment past the limit. Enchanted gear from loot, trades and commands is not affected.
 
-`/im protect` takes one of these categories. When a player dies, protected items drop, but only that player can pick them up. Other players, mobs and hoppers cannot take them. They despawn after the usual 5 minutes, and fire, lava, explosions and the void still destroy them. Protected items inside bundles or shulker boxes are not reserved. Items with Curse of Vanishing are still destroyed.
+`/im protect` takes one of these categories. When a player dies, protected items drop, but for 4 minutes only that player can pick them up. Other players, mobs and hoppers cannot take them. After that, anyone can take them for 1 minute until they despawn. Time does not pass for items in unloaded chunks. Fire, lava, explosions and the void still destroy them. Protected items inside bundles or shulker boxes are not reserved. Items with Curse of Vanishing are still destroyed.
+
+`/pickup allow <player>` lets someone else collect your protected items once, before or after you die. The first item they pick up ties the permission to that death. They can take the rest of those items, but nothing from another death until you allow them again. A server restart clears permissions.
 
 - `armor`: armor worn by players, elytra and shields
 - `tools`: pickaxes, axes, shovels, hoes, shears, brushes, fishing rods, and flint and steel

@@ -101,7 +101,11 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 	public void enable(ItemManagerSettings settings) {
 		saved = settings;
 		publish(settings);
-		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> ItemManagerCommands.register(dispatcher));
+		DeathProtection.init();
+		CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) -> {
+			ItemManagerCommands.register(dispatcher);
+			PickupCommands.register(dispatcher);
+		});
 		ServerLifecycleEvents.SERVER_STARTED.register(started -> {
 			server = started;
 			// Recompile item-identity tables once every mod has finished registering items.
@@ -112,7 +116,10 @@ public final class ItemManagerModule implements SkModule<ItemManagerSettings> {
 			List<Identifier> enchantments = unknownEnchantments(active);
 			if (!enchantments.isEmpty()) LOGGER.warn("Item Manager has limits for unregistered enchantments, which apply to nothing: {}", enchantments);
 		});
-		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> server = null);
+		ServerLifecycleEvents.SERVER_STOPPED.register(stopped -> {
+			server = null;
+			PickupGrants.clear();
+		});
 		ItemAllowance.install(ItemLimits::allowedUnits);
 	}
 
